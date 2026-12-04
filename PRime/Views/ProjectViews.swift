@@ -60,7 +60,14 @@ struct ProjectBoardView: View {
     let store: AppStore
 
     @State private var board: ProjectBoard?
+    @State private var info: ProjectInfo?
+    @State private var infoError: String?
     @State private var error: String?
+    @AppStorage("projectTab") private var tab = Tab.board
+
+    enum Tab: String {
+        case board, overview
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +75,11 @@ struct ProjectBoardView: View {
                 Text(project.title).font(.system(size: 14, weight: .semibold))
                 Text("\(project.owner) #\(project.number)").foregroundStyle(.secondary)
             } actions: {
-                Text("Drag cards to change status").font(.caption).foregroundStyle(.secondary)
+                Picker("View", selection: $tab) {
+                    Label("Board", systemImage: "rectangle.split.3x1").tag(Tab.board)
+                    Label("Overview", systemImage: "doc.richtext").tag(Tab.overview)
+                }
+                .segmentedStyle()
             }
             if let error {
                 Text(error)
@@ -77,7 +88,11 @@ struct ProjectBoardView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let board {
+            if tab == .overview {
+                ProjectOverviewPage(project: project, stats: board.map { ProjectStats(board: $0) }, info: info,
+                                    infoError: infoError, store: store)
+            } else if let board {
+                ProjectSummaryStrip(project: project, stats: ProjectStats(board: board)) { tab = .overview }
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 14) {
                         let unassigned = cards(in: nil, board)
@@ -99,6 +114,22 @@ struct ProjectBoardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
         .task(id: store.lastUpdated) { await load() }
+        .task(id: store.lastUpdated) { await loadInfo() }
+    }
+
+    private func loadInfo() async {
+        #if DEBUG
+        if store.isDemo {
+            info = DemoData.info(for: project)
+            return
+        }
+        #endif
+        do {
+            info = try await store.service.projectInfo(for: project)
+            infoError = nil
+        } catch {
+            if !Task.isCancelled && info == nil { infoError = error.localizedDescription }
+        }
     }
 
     private func cards(in optionID: String?, _ board: ProjectBoard) -> [ProjectCard] {

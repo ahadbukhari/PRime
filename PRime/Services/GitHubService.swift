@@ -31,6 +31,29 @@ nonisolated private struct GraphQLEnvelope<D: Decodable>: Decodable {
     let data: D?
 }
 
+/// GitHub's error answer. For refused writes the useful sentence is usually in `errors`.
+nonisolated struct ErrorBody: Decodable {
+    nonisolated struct Detail: Decodable {
+        let message: String?
+        init(from decoder: any Decoder) throws {
+            // Some endpoints list plain strings, others objects.
+            if let text = try? decoder.singleValueContainer().decode(String.self) {
+                message = text
+            } else {
+                enum Key: CodingKey { case message }
+                message = try decoder.container(keyedBy: Key.self).decodeIfPresent(String.self, forKey: .message)
+            }
+        }
+    }
+    let message: String
+    let errors: [Detail]?
+
+    var summary: String {
+        let details = (errors ?? []).compactMap(\.message)
+        return details.isEmpty ? message : details.joined(separator: " ")
+    }
+}
+
 actor GitHubService {
     private let apiBase = "https://api.github.com"
     let session: URLSession
@@ -123,11 +146,11 @@ actor GitHubService {
     }
 
     func detail(for item: WorkItem) async throws -> ItemDetail {
-        nonisolated struct Response: Decodable { let node: ItemDTO }
+        nonisolated struct Response: Decodable { let node: DetailNodeDTO }
         let node = try await graphQL(Query.itemDetail, ["id": item.id], as: Response.self).node
-        guard let fresh = node.model else { throw GitHubError.api("This item is no longer available.") }
+        guard let fresh = node.item.model else { throw GitHubError.api("This item is no longer available.") }
         let files = fresh.kind == .pullRequest ? try await files(for: fresh) : []
-        return ItemDetail(item: fresh, timeline: node.timeline, files: files)
+        return node.conversation.detail(item: fresh, files: files)
     }
 
     private func files(for item: WorkItem) async throws -> [ChangedFile] {
@@ -242,7 +265,7 @@ actor GitHubService {
 
     // MARK: - Transport
 
-    private func graphQL<T: Decodable>(_ query: String, _ variables: [String: String] = [:],
+    func graphQL<T: Decodable>(_ query: String, _ variables: [String: String] = [:],
                                        as type: T.Type) async throws -> T {
         var request = try makeRequest("/graphql")
         request.httpMethod = "POST"
@@ -292,8 +315,7 @@ actor GitHubService {
     func validate(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) else { return }
         if http.statusCode == 401 { throw GitHubError.unauthorized }
-        nonisolated struct Message: Decodable { let message: String }
-        let message = (try? decoder.decode(Message.self, from: data))?.message
+        let message = (try? decoder.decode(ErrorBody.self, from: data))?.summary
         throw GitHubError.api(message ?? "GitHub returned error \(http.statusCode).")
     }
 }

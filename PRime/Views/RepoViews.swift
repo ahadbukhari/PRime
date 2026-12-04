@@ -50,6 +50,7 @@ struct RepoDetailView: View {
     @State private var releases: [RepoRelease] = []
     @State private var releasesError: String?
     @State private var showDispatch = false
+    @State private var showNewPullRequest = false
     @State private var isLoading = true
     @State private var error: String?
 
@@ -99,9 +100,8 @@ struct RepoDetailView: View {
                         Text("Releases (\(releases.count))").tag(RepoTab.releases)
                         Text("README").tag(RepoTab.readme)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 520)
+                    .segmentedStyle(fill: true)
+                    .frame(maxWidth: 560)
                     if let error {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
@@ -115,6 +115,12 @@ struct RepoDetailView: View {
         .sheet(isPresented: $showDispatch) {
             DispatchSheet(repo: repo.fullName, branch: repo.defaultBranch ?? "main", store: store)
         }
+        .sheet(isPresented: $showNewPullRequest) {
+            NewPullRequestSheet(initial: repo, store: store) { item in
+                prs.insert(item, at: 0)
+                store.open(.item(item))
+            }
+        }
         .task(id: store.lastUpdated) { await load() }
     }
 
@@ -125,6 +131,9 @@ struct RepoDetailView: View {
         } else {
             switch store.repoTab {
             case .pullRequests:
+                Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
+                    .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
+                    .disabled(repo.isArchived)
                 itemGroup(prs, empty: "No open pull requests")
             case .issues:
                 itemGroup(issues, empty: "No open issues")

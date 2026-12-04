@@ -234,3 +234,36 @@ struct ResizeHandle: View {
             .zIndex(1)
     }
 }
+
+extension View {
+    /// The system segmented control, large and rounded. `fill` stretches it across the space it has.
+    @ViewBuilder
+    func segmentedStyle(fill: Bool = false) -> some View {
+        let styled = pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+        if fill {
+            styled.buttonSizing(.flexible)
+        } else {
+            styled.fixedSize()
+        }
+    }
+
+    /// A round glass button for the icons in list and detail headers.
+    func headerButtonStyle() -> some View {
+        menuStyle(.button)
+            .menuIndicator(.hidden)
+            .labelStyle(HeaderIconStyle())
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+    }
+}
+
+/// Gives every header icon the same footprint, so the round buttons match in size.
+private struct HeaderIconStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.icon.frame(width: 16, height: 16)
+    }
+}

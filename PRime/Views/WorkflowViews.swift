@@ -58,62 +58,51 @@ struct RunRow: View {
 
 struct RunListColumn: View {
     let store: AppStore
-    @State private var filter = Filter.all
-
-    enum Filter: String, CaseIterable {
-        case all = "All Runs"
-        case failed = "Failed"
-        case active = "In Progress"
-    }
+    let filter: RunFilter
 
     private var visible: [WorkflowRun] {
-        store.runs.filter { run in
-            run.matches(store.search) && (filter == .all
-                || (filter == .failed && run.state == .failure)
-                || (filter == .active && run.state.isActive))
-        }
+        store.runs.filter { filter.includes($0) && $0.matches(store.search) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ColumnHeader(title: filter == .all ? "Workflows" : filter.rawValue, count: visible.count) {
-                Menu {
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                GroupedRows(groups: visible.groupedByRepo(\.repo), store: store) { run in
+                    Button {
+                        store.selected = .run(run)
+                        store.path = []
+                    } label: {
+                        RunRow(run: run, isSelected: isSelected(run))
                     }
-                    .pickerStyle(.inline)
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
+                    .buttonStyle(.plain)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .help("Filter runs")
             }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    GroupedRows(groups: visible.groupedByRepo(\.repo), store: store) { run in
-                        Button {
-                            store.selected = .run(run)
-                            store.path = []
-                        } label: {
-                            RunRow(run: run, isSelected: isSelected(run))
+            .padding(8)
+        }
+        .overlay {
+            if visible.isEmpty {
+                if store.isLoading && store.runs.isEmpty {
+                    ProgressView("Loading workflow runs…")
+                } else if let error = store.runsError {
+                    EmptyState(title: "Can't load workflows", symbol: "exclamationmark.triangle", message: error)
+                } else {
+                    EmptyState(title: "No workflow runs", symbol: "play.circle",
+                               message: "Runs from your most recently active repositories appear here.")
+                }
+            }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ColumnHeader(title: filter == .all ? "Workflows" : filter.rawValue, count: visible.count) {
+                    Menu {
+                        Picker("Show", selection: Binding(get: { filter }, set: { store.selection = .workflows($0) })) {
+                            ForEach(RunFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
-                        .buttonStyle(.plain)
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Filter", systemImage: "line.3.horizontal.decrease")
                     }
-                }
-                .padding(8)
-            }
-            .overlay {
-                if visible.isEmpty {
-                    if store.isLoading && store.runs.isEmpty {
-                        ProgressView("Loading workflow runs…")
-                    } else if let error = store.runsError {
-                        EmptyState(title: "Can't load workflows", symbol: "exclamationmark.triangle", message: error)
-                    } else {
-                        EmptyState(title: "No workflow runs", symbol: "play.circle",
-                                   message: "Runs from your most recently active repositories appear here.")
-                    }
+                    .help("Filter runs")
                 }
             }
         }

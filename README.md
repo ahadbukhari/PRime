@@ -12,17 +12,19 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 ## Features
 
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
-- **Review in the app**: description, conversation and diffs; comment, approve, request changes, close and reopen
+- **Review in the app**: description, diffs and a full conversation timeline with commits, events, inline code threads, reviewers and checks; comment with a Markdown preview, quote, react, approve, request changes, close and reopen
+- **Sidebar in three areas** (Activity, Code, Projects; ⌘1–⌘3) with direct links to recent repositories and failing or running workflows, plus back and forward (⌘[ and ⌘])
 - **Open, merged and closed**: switch any pull request list to older ones and load further back
+- **Create pull requests** from any pushed branch, with the commits and files it brings, a suggested title, Markdown preview and drafts (⇧⌘N)
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
 - **Repositories** with README, open pull requests, issues and workflow runs; create issues
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
-- **Projects**: kanban boards with drag and drop between statuses
+- **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
 - Menu bar item and notifications for new pull requests
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
-- Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**
+- Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
 - Follows the macOS light or dark theme, or pick one in Settings
 
 ## Requirements

@@ -6,6 +6,7 @@ import Observation
 final class Updater {
     enum State: Equatable {
         case idle, checking, upToDate, installing
+        case downloading(DownloadProgress)
         case available(Release)
         case failed(String)
     }
@@ -28,7 +29,12 @@ final class Updater {
     private var schedule: Task<Void, Never>?
     private var offered: AppVersion?
 
-    var isBusy: Bool { state == .checking || state == .installing }
+    var isBusy: Bool {
+        switch state {
+        case .checking, .downloading, .installing: true
+        case .idle, .upToDate, .available, .failed: false
+        }
+    }
 
     /// Checks shortly after launch and then every six hours, unless turned off.
     func start() {
@@ -88,18 +94,44 @@ final class Updater {
 
     func install(_ release: Release) {
         guard canInstall, !isBusy else { return }
-        state = .installing
+        state = .downloading(DownloadProgress())
         Task {
+            let (stages, feed) = AsyncStream.makeStream(of: InstallStage.self, bufferingPolicy: .bufferingNewest(1))
+            // One consumer, so stages are shown in the order they happened.
+            let display = Task {
+                for await stage in stages {
+                    switch stage {
+                    case .downloading(let progress): state = .downloading(progress)
+                    case .installing: state = .installing
+                    }
+                }
+            }
             do {
                 try await Updates.install(release, over: Bundle.main.bundleURL,
-                                          bundleID: Bundle.main.bundleIdentifier ?? "")
+                                          bundleID: Bundle.main.bundleIdentifier ?? "") { feed.yield($0) }
+                feed.finish()
+                await display.value
                 try relaunch()
             } catch {
+                feed.finish()
+                await display.value
                 state = .failed(error.localizedDescription)
                 _ = alert("The update was not installed", error.localizedDescription, buttons: ["OK"])
             }
         }
     }
+
+    #if DEBUG
+    /// Plays through a pretend download, to see the indicator: launch with `--demo --fake-update`.
+    func simulateDownload() async {
+        let total: Int64 = 24_000_000
+        for step in 0...100 {
+            state = .downloading(DownloadProgress(received: total * Int64(step) / 100, total: total))
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+        state = .installing
+    }
+    #endif
 
     /// Waits in a detached shell for this process to exit, then opens the new copy.
     private func relaunch() throws {

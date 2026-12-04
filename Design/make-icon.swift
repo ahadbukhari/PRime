@@ -77,6 +77,25 @@ func diagonal(_ from: UInt32, _ to: UInt32) -> Paint {
 
 func vertical(_ from: UInt32, _ to: UInt32) -> Paint { Paint(from: RGB(from), to: RGB(to)) }
 
+/// A rounded, stroked capital R, to sit under the bowl of a P. The points are the stroke's centre line.
+func letterR(left: Double, top: Double, width: Double, height: Double, stroke: Double) -> CGPath {
+    let middle = top + height * 0.5
+    let bowl = left + width * 0.55
+    let right = left + width * 0.93
+    let stem = line(width: stroke) {
+        $0.move(to: pt(left, top + height))
+        $0.addLine(to: pt(left, top))
+        $0.addLine(to: pt(bowl, top))
+        $0.addCurve(to: pt(bowl, middle), control1: pt(left + width * 1.05, top), control2: pt(left + width * 1.05, middle))
+        $0.addLine(to: pt(left, middle))
+    }
+    let leg = line(width: stroke) {
+        $0.move(to: pt(left + width * 0.48, middle))
+        $0.addLine(to: pt(right, top + height))
+    }
+    return union([stem, leg])
+}
+
 /// A · One continuous ribbon: a trunk, and a branch that loops out into a P and flows back into it.
 let ribbon: Concept = {
     let width = 132.0
@@ -92,6 +111,8 @@ let ribbon: Concept = {
         key: "ribbon", title: "A · Ribbon",
         light: vertical(0x2B2E48, 0x0E0F1B), dark: vertical(0x181924, 0x050508),
         layers: [
+            Layer(name: "letter-r", path: letterR(left: 574, top: 686, width: 148, height: 140, stroke: 46),
+                  light: vertical(0xFFFFFF, 0xD9D4FF), translucency: 0.1),
             Layer(name: "branch", path: branch, light: diagonal(0xFF4FA3, 0x7B3FF2), translucency: 0.35),
             Layer(name: "trunk", path: trunk,
                   light: Paint(from: RGB(0x19D3FF), to: RGB(0x2457FF)), translucency: 0.1),
@@ -306,7 +327,7 @@ func comparisonSheet(chosen: Concept) throws -> CGImage {
 
 // MARK: - Menu bar glyph
 
-/// The ribbon reduced to a one-colour, 18 pt template.
+/// The ribbon and its R reduced to a one-colour, 18 pt template.
 let menuBarGlyph: CGPath = {
     let trunk = line(width: 2.4) { $0.move(to: pt(5, 3.4)); $0.addLine(to: pt(5, 15.1)) }
     let branch = line(width: 2.4) {
@@ -316,7 +337,7 @@ let menuBarGlyph: CGPath = {
         $0.addCurve(to: pt(9.2, 10.2), control1: pt(13.6, 8.8), control2: pt(11.8, 10.2))
         $0.addCurve(to: pt(5, 14.4), control1: pt(6.4, 10.2), control2: pt(5, 11.8))
     }
-    return union([trunk, branch])
+    return union([trunk, branch, letterR(left: 10.9, top: 12.8, width: 4.6, height: 4.55, stroke: 1.15)])
 }()
 
 // MARK: - Main

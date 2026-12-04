@@ -77,16 +77,6 @@ nonisolated struct WorkItem: Identifiable, Hashable, Sendable {
     var reviewStatus: ReviewStatus = .none
 }
 
-nonisolated struct ItemComment: Identifiable, Hashable, Sendable {
-    let id: String
-    let author: String
-    let avatar: URL?
-    let body: String
-    let createdAt: Date
-    /// Set for reviews: APPROVED, CHANGES_REQUESTED, COMMENTED…
-    var reviewState: String?
-}
-
 nonisolated struct ChangedFile: Identifiable, Hashable, Sendable, Decodable {
     var id: String { filename }
     let filename: String
@@ -94,12 +84,6 @@ nonisolated struct ChangedFile: Identifiable, Hashable, Sendable, Decodable {
     let additions: Int
     let deletions: Int
     let patch: String?
-}
-
-nonisolated struct ItemDetail: Sendable {
-    var item: WorkItem
-    var timeline: [ItemComment]
-    var files: [ChangedFile]
 }
 
 nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable {
@@ -246,4 +230,13 @@ nonisolated struct ProjectBoard: Sendable {
     let statusFieldID: String?
     let columns: [StatusOption]
     var cards: [ProjectCard]
+}
+
+/// The long-form description of a project and the facts around it.
+nonisolated struct ProjectInfo: Sendable {
+    var readme = ""
+    var isPublic: Bool?
+    var createdAt: Date?
+    var creator: Person?
+    var repositories: [String] = []
 }

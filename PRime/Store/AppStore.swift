@@ -6,8 +6,9 @@ enum SidebarSelection: Hashable {
     case notifications
     case pullRequests(PRFilter)
     case issues
-    case workflows
+    case workflows(RunFilter)
     case repositories
+    case repo(Repo)
     case projects
     case project(Project)
 
@@ -21,10 +22,25 @@ enum SidebarSelection: Hashable {
         case .notifications: "notifications"
         case .pullRequests(let filter): "pulls:\(filter.rawValue)"
         case .issues: "issues"
-        case .workflows: "workflows"
+        case .workflows(let filter): "workflows:\(filter.rawValue)"
         case .repositories: "repositories"
+        case .repo(let repo): "repo:\(repo.id)"
         case .projects: "projects"
         case .project(let project): "project:\(project.id)"
+        }
+    }
+}
+
+enum RunFilter: String, CaseIterable {
+    case all = "All Runs"
+    case failed = "Failed"
+    case active = "In Progress"
+
+    func includes(_ run: WorkflowRun) -> Bool {
+        switch self {
+        case .all: true
+        case .failed: run.state == .failure
+        case .active: run.state.isActive
         }
     }
 }
@@ -51,6 +67,8 @@ final class AppStore {
     var selection: SidebarSelection = .overview {
         didSet {
             guard selection != oldValue else { return }
+            lastSelection[selection.mode] = selection
+            if case .repo = selection { repoTab = .pullRequests }
             path = []
             selected = nil
             search = ""
@@ -68,6 +86,10 @@ final class AppStore {
     }
     /// Drill-down on top of the selected row (or of a full-width page).
     var path: [Route] = []
+    /// Back and forward through the main window.
+    var navigation = NavigationHistory()
+    /// The page last seen in each sidebar area.
+    private(set) var lastSelection: [SidebarMode: SidebarSelection] = [.activity: .overview]
     var search = ""
     var repoTab = RepoTab.pullRequests
     /// Repository groups the user has folded away.
@@ -199,6 +221,8 @@ final class AppStore {
         selected = nil
         path = []
         search = ""
+        lastSelection = [.activity: .overview]
+        navigation = NavigationHistory()
     }
 
     // MARK: - Refresh

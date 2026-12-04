@@ -172,6 +172,85 @@ enum DemoData {
         ]
     }
 
+    static func detail(for item: WorkItem) -> ItemDetail {
+        let author = Person(login: item.author)
+        let me = Person(login: viewer.login)
+        let reviewer = Person(login: "monalisa")
+        func comment(_ id: String, _ who: String, _ body: String, hours: Double, state: String? = nil,
+                     role: String? = nil, reactions: [Reaction] = [], threads: [ReviewThread] = []) -> ItemComment {
+            ItemComment(id: id, author: who, avatar: nil, body: body, createdAt: ago(hours), reviewState: state,
+                        association: role, url: item.url, reactions: reactions, threads: threads)
+        }
+        let opening = comment(item.id, item.author, item.body, hours: 30, role: "MEMBER",
+                              reactions: [Reaction(content: "ROCKET", count: 2), Reaction(content: "THUMBS_UP", count: 3, isMine: true)])
+        let thread = ReviewThread(
+            id: "t1", path: "Sources/Cache.swift", line: 4,
+            diffHunk: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first",
+            comments: [
+                comment("t1a", reviewer.login, "Should `limit` be configurable?", hours: 20, role: "OWNER"),
+                comment("t1b", item.author, "Good idea, I'll add a setting.", hours: 19,
+                        reactions: [Reaction(content: "HEART", count: 1)])
+            ])
+        var timeline: [TimelineEntry] = [
+            .event(TimelineEvent(id: "e1", kind: .labeled(IssueLabel(name: "enhancement", color: "a2eeef"), added: true),
+                                 actor: author, date: ago(29))),
+            .comment(comment("c0", me.login, "Thanks for picking this up.\n\n| Case | Before | After |\n| --- | --- | --- |\n| Cold start | 2.1s | 0.8s |\n| Refresh | 900ms | 300ms |", hours: 26))
+        ]
+        if item.kind == .pullRequest {
+            timeline += [
+                .commit(CommitEntry(id: "k1", sha: "9f2c1ab", headline: "Cache the repository list", author: author, date: ago(28), status: .success)),
+                .commit(CommitEntry(id: "k2", sha: "41de07c", headline: "Evict the oldest entry first", author: author, date: ago(27), status: .success)),
+                .event(TimelineEvent(id: "e2", kind: .reviewRequested(reviewer.login), actor: author, date: ago(25))),
+                .comment(comment("c1", reviewer.login, "Looks close. One question inline.", hours: 20,
+                                 state: "CHANGES_REQUESTED", role: "OWNER", threads: [thread])),
+                .event(TimelineEvent(id: "e3", kind: .forcePushed(from: "41de07c", to: "b8a33f0"), actor: author, date: ago(6))),
+                .comment(comment("c2", me.login, "", hours: 2, state: "APPROVED"))
+            ]
+        }
+        timeline.append(.event(TimelineEvent(id: "e4", kind: .referenced(reference: "acme/website #311", title: "Redesign settings screen", url: item.url),
+                                             actor: reviewer, date: ago(1))))
+        var detail = ItemDetail(item: item, timeline: timeline.sorted { $0.date < $1.date }, files: [], opening: opening)
+        detail.participants = [author, reviewer, me]
+        detail.assignees = [author]
+        detail.milestone = "v1.4"
+        if item.kind == .pullRequest {
+            detail.files = [ChangedFile(filename: "Sources/Cache.swift", status: "modified", additions: 3, deletions: 1,
+                                        patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"")]
+            detail.reviewers = [Reviewer(person: reviewer, state: "CHANGES_REQUESTED"), Reviewer(person: me, state: "APPROVED")]
+            detail.checks = [Check(id: "ch1", name: "build", status: .success, outcome: "Success"),
+                             Check(id: "ch2", name: "test", status: item.ciStatus == .failure ? .failure : .success,
+                                   outcome: item.ciStatus == .failure ? "Failure" : "Success")]
+        }
+        return detail
+    }
+
+    static let branches = [Branch(name: "feature/offline-cache", updated: ago(1)), Branch(name: "main", updated: ago(5)),
+                           Branch(name: "fix/token-expiry", updated: ago(30))]
+
+    static let comparison = BranchComparison(ahead: 2, behind: 1, files: 3,
+                                             commits: ["Cache the repository list", "Evict the oldest entry first"])
+
+    static func info(for project: Project) -> ProjectInfo {
+        ProjectInfo(readme: """
+        ## Goals
+        Ship a **fast, native** client that keeps up with a busy week.
+
+        - [x] Offline caching
+        - [ ] Multiple accounts
+
+        | Milestone | Target |
+        | --- | --- |
+        | Beta | January |
+        | 1.0 | March |
+
+        <details>
+        <summary>How we triage</summary>
+        New cards start in *Todo*. Anything blocking a release moves to the top.
+        </details>
+        """, isPublic: false, createdAt: ago(900), creator: Person(login: viewer.login),
+                    repositories: ["octocat/pulse", "acme/website"])
+    }
+
     static func board(for project: Project) -> ProjectBoard {
         ProjectBoard(
             projectID: project.id, statusFieldID: "status",

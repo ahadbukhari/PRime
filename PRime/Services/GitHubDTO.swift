@@ -40,14 +40,6 @@ nonisolated struct ItemDTO: Decodable, Sendable {
         }
         let commit: Commit
     }
-    nonisolated struct CommentDTO: Decodable, Sendable {
-        let id: String
-        let author: ActorDTO?
-        let body: String
-        let createdAt: Date?
-        let state: String?
-    }
-
     let typename: String?
     let id: String?
     let number: Int?
@@ -59,8 +51,7 @@ nonisolated struct ItemDTO: Decodable, Sendable {
     let updatedAt: Date?
     let repository: RepoRef?
     let author: ActorDTO?
-    let comments: Nodes<CommentDTO>?
-    let reviews: Nodes<CommentDTO>?
+    let comments: Count?
     let labels: Nodes<LabelDTO>?
     let isDraft: Bool?
     let mergeable: String?
@@ -74,7 +65,7 @@ nonisolated struct ItemDTO: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case typename = "__typename"
-        case id, number, title, body, url, state, issueState, updatedAt, repository, author, comments, reviews,
+        case id, number, title, body, url, state, issueState, updatedAt, repository, author, comments,
              labels, isDraft, mergeable, additions, deletions, headRefOid, headRefName, baseRefName,
              reviewDecision, commits
     }
@@ -115,18 +106,6 @@ nonisolated struct ItemDTO: Decodable, Sendable {
         item.reviewStatus = reviewDecision.flatMap(ReviewStatus.init(rawValue:)) ?? .none
         item.ciStatus = CIStatus(rollup: commits?.items.first?.commit.statusCheckRollup?.state)
         return item
-    }
-
-    var timeline: [ItemComment] {
-        let all = (comments?.items ?? []) + (reviews?.items ?? []).filter {
-            // Skip the empty wrapper reviews GitHub creates for inline comments.
-            !$0.body.isEmpty || $0.state == "APPROVED" || $0.state == "CHANGES_REQUESTED"
-        }
-        return all.map {
-            ItemComment(id: $0.id, author: $0.author?.login ?? "ghost", avatar: $0.author?.avatarUrl,
-                        body: $0.body, createdAt: $0.createdAt ?? .now, reviewState: $0.state)
-        }
-        .sorted { $0.createdAt < $1.createdAt }
     }
 }
 
@@ -245,31 +224,6 @@ nonisolated enum Query {
       repository(owner: $owner, name: $name) {
         pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(pullRequestFields) } }
         issues(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(issueFields) } }
-      }
-    }
-    """
-
-    static let itemDetail = """
-    query($id: ID!) {
-      node(id: $id) {
-        __typename
-        ... on PullRequest {
-          id number title body url state updatedAt isDraft mergeable additions deletions reviewDecision
-          headRefOid headRefName baseRefName
-          repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
-          author { login avatarUrl }
-          labels(first: 8) { nodes { name color } }
-          commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
-          comments(last: 100) { totalCount nodes { id body createdAt author { login avatarUrl } } }
-          reviews(last: 50) { nodes { id body state createdAt author { login avatarUrl } } }
-        }
-        ... on Issue {
-          id number title body url issueState: state updatedAt
-          repository { nameWithOwner }
-          author { login avatarUrl }
-          labels(first: 8) { nodes { name color } }
-          comments(last: 100) { totalCount nodes { id body createdAt author { login avatarUrl } } }
-        }
       }
     }
     """

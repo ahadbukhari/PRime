@@ -7,6 +7,8 @@ struct ItemDetailView: View {
     @State private var detail: ItemDetail?
     @State private var tab = 0
     @State private var comment = ""
+    @State private var preview = false
+    @FocusState private var commentFocused: Bool
     @State private var isLoading = false
     @State private var isActing = false
     @State private var message: String?
@@ -40,7 +42,9 @@ struct ItemDetailView: View {
                             perform("Reopened #\(item.number).") { [item] in try await store.service.setState(item, open: true) }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(!canAct)
                 }
             }
@@ -67,9 +71,7 @@ struct ItemDetailView: View {
                             Text("Conversation").tag(0)
                             Text("Files (\(detail?.files.count ?? 0))").tag(1)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
+                        .segmentedStyle()
                     }
                     if tab == 0 {
                         conversation
@@ -206,75 +208,91 @@ struct ItemDetailView: View {
     }
 
     private var conversation: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
-            bubble(author: item.author, avatar: item.authorAvatar, date: nil, state: nil, body: item.body)
-            ForEach(detail?.timeline ?? []) { entry in
-                bubble(author: entry.author, avatar: entry.avatar, date: entry.createdAt,
-                       state: entry.reviewState, body: entry.body)
-            }
-            if isLoading { ProgressView().frame(maxWidth: .infinity) }
-        }
+        ConversationView(item: item, detail: detail, isLoading: isLoading, actions: CommentActions(
+            canReact: canAct,
+            react: { subject, content, add in
+                perform(add ? "Reaction added." : "Reaction removed.") {
+                    try await store.service.setReaction(content, on: subject, added: add)
+                }
+            },
+            quote: item.kind == .draft ? nil : { quote($0) }))
+    }
+
+    private func quote(_ source: ItemComment) {
+        let quoted = source.body.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        comment = (comment.isEmpty ? "" : comment + "\n\n") + "\(quoted)\n\n"
+        preview = false
+        commentFocused = true
     }
 
     private var composer: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(height: 1)
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Write a comment…", text: $comment, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+            VStack(alignment: .leading, spacing: 8) {
+                if preview {
+                    ScrollView {
+                        MarkdownView(text: trimmedComment.isEmpty ? "Nothing to preview." : comment)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(height: 140)
                     .background(Theme.canvas, in: .rect(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
-                Button("Comment") {
-                    let text = trimmedComment
-                    perform("Comment posted.", clearsComment: true) { [item] in
-                        try await store.service.postComment(item, body: text)
-                    }
+                } else {
+                    TextField("Write a comment… Markdown is supported", text: $comment, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...8)
+                        .focused($commentFocused)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Theme.canvas, in: .rect(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
                 }
-                .buttonStyle(ActionStyle(prominent: true))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(trimmedComment.isEmpty || !canAct)
-                .help("Post comment (⌘↩)")
+                HStack(spacing: 10) {
+                    Picker("Mode", selection: $preview) {
+                        Image(systemName: "pencil").tag(false).help("Write")
+                        Image(systemName: "eye").tag(true).help("Preview")
+                    }
+                    .segmentedStyle()
+                    ControlGroup {
+                        Button("Bold", systemImage: "bold") { insert("**bold text**") }
+                        Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { insert("`code`") }
+                        Button("Quote", systemImage: "text.quote") { insert("\n> quote") }
+                        Button("Task List", systemImage: "checklist") { insert("\n- [ ] task") }
+                    }
+                    .labelStyle(.iconOnly)
+                    .fixedSize()
+                    .disabled(preview)
+                    Spacer()
+                    Button("Comment") {
+                        let text = trimmedComment
+                        perform("Comment posted.", clearsComment: true) { [item] in
+                            try await store.service.postComment(item, body: text)
+                        }
+                    }
+                    .buttonStyle(ActionStyle(prominent: true))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(trimmedComment.isEmpty || !canAct)
+                    .help("Post comment (⌘↩)")
+                }
             }
             .padding(14)
         }
     }
 
-    private func bubble(author: String, avatar: URL?, date: Date?, state: String?, body: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Avatar(url: avatar, login: author)
-                Text(author).font(.callout.weight(.semibold))
-                if state == "APPROVED" { Pill(text: "Approved", color: .green) }
-                if state == "CHANGES_REQUESTED" { Pill(text: "Requested changes", color: .orange) }
-                Spacer()
-                if let date {
-                    Text(date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if !body.isEmpty {
-                MarkdownView(text: body)
-            } else if date == nil {
-                Text("No description provided.").foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+    private func insert(_ snippet: String) {
+        let text = comment.isEmpty ? String(snippet.drop { $0 == "\n" }) : comment + (snippet.hasPrefix("\n") ? "" : " ") + snippet
+        comment = text
+        commentFocused = true
     }
 
     private func load() async {
         guard item.kind != .draft else { return }
         #if DEBUG
         if store.isDemo {
-            detail = ItemDetail(item: item, timeline: [
-                ItemComment(id: "c1", author: "octocat", avatar: nil, body: "Looks great, one question about `cache` size.",
-                            createdAt: .now.addingTimeInterval(-3600), reviewState: "APPROVED")
-            ], files: [
-                ChangedFile(filename: "Sources/Cache.swift", status: "modified", additions: 3, deletions: 1,
-                            patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"")
-            ])
+            detail = DemoData.detail(for: item)
             return
         }
         #endif
@@ -297,7 +315,10 @@ struct ItemDetailView: View {
         Task {
             do {
                 try await action()
-                if clearsComment { comment = "" }
+                if clearsComment {
+                    comment = ""
+                    preview = false
+                }
                 show(success, failed: false)
                 await load()
                 await store.refresh(everything: false)
@@ -343,14 +364,15 @@ struct DetailBar<Context: View, Actions: View>: View {
                 Spacer(minLength: 8)
                 actions
                 if let url {
-                    Link(destination: url) { Image(systemName: "safari") }
+                    Link(destination: url) { Label("Open on GitHub", systemImage: "safari") }
+                        .headerButtonStyle()
                         .foregroundStyle(.primary)
                         .help("Open on GitHub")
                 }
             }
             .font(.system(size: 13))
             .padding(.horizontal, 20)
-            .frame(height: 46)
+            .frame(height: 52)
             Rectangle().fill(Theme.line).frame(height: 1)
         }
     }
@@ -406,7 +428,7 @@ private struct FileDiff: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(background(for: line))
+                            .background(DiffColor.background(for: line))
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -423,10 +445,4 @@ private struct FileDiff: View {
         }
     }
 
-    private func background(for line: Substring) -> Color {
-        if line.hasPrefix("+") { return .green.opacity(0.16) }
-        if line.hasPrefix("-") { return .red.opacity(0.16) }
-        if line.hasPrefix("@@") { return .blue.opacity(0.12) }
-        return .clear
-    }
 }
