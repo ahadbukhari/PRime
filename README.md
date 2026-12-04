@@ -53,15 +53,21 @@ To replace itself, PRime runs without the App Sandbox, with the hardened runtime
 
 ## Versioning and releases
 
-PRime uses [semantic versioning](https://semver.org). The version is `MARKETING_VERSION` in the Xcode project, the build number is the commit count, and both are shown in Settings. Changes are listed in the [changelog](CHANGELOG.md).
+PRime uses [semantic versioning](https://semver.org). Merging into `main` builds nothing. To ship a version, publish a release on GitHub: **Releases → Draft a new release**, create a tag such as `v1.1.0` on `main`, and publish. The [release workflow](.github/workflows/build.yml) then builds the app with that version and attaches the disk image. The app offers the update once the image is attached.
 
-Every merge into `main` runs the [Build workflow](.github/workflows/build.yml), which publishes the disk image as a release tagged `v<version>-<build>`. To start a new version:
+The tag may carry a build number (`v1.1.0-20`); without one, the build number is the commit count.
+
+### Changelog
+
+Leave the release description empty and the workflow writes it: the entry for that version in [CHANGELOG.md](CHANGELOG.md), if there is one, followed by the pull requests merged since the previous release. Anything you type in the description is kept as it is. Label a pull request `enhancement`, `bug` or `skip-changelog` to group or hide it.
+
+To add hand-written highlights, start the entry before releasing, fill it in and merge it:
 
 ```bash
-scripts/version.sh bump patch
+scripts/version.sh bump minor
 ```
 
-Use `minor` or `major` for bigger releases and fill in the new changelog entry.
+This also sets the version that local builds use.
 
 ## Connecting your account
 
@@ -88,7 +94,7 @@ Debug builds can show sample data without a token: add `--demo` to the scheme's 
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
 | `Design` | Script that draws the app icon |
-| `scripts` | Versioning and disk image build; `.github/workflows` builds and publishes releases |
+| `scripts` | Versioning and disk image build; `.github/workflows` builds published releases |
 
 ## License
 

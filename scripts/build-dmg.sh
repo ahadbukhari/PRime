@@ -4,15 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=$(scripts/version.sh current)
-build=$(scripts/version.sh build)
+# The release workflow passes the version from the tag; local builds use the project's.
+version=${VERSION:-$(scripts/version.sh current)}
+build=${BUILD:-$(scripts/version.sh build)}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 echo "Building PRime $version (build $build)…"
 xcodebuild -project PRime.xcodeproj -scheme PRime -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/derived" \
-    CURRENT_PROJECT_VERSION="$build" CODE_SIGN_IDENTITY=- \
+    MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" CODE_SIGN_IDENTITY=- \
     -quiet build
 
 app="$work/derived/Build/Products/Release/PRime.app"
