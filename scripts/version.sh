@@ -25,7 +25,7 @@ apply() {
     awk -v heading="## $new - $(date -u +%Y-%m-%d)" \
         '!done && /^## / { print heading "\n\n- \n"; done = 1 } { print }' "$changelog" > "$changelog.tmp"
     mv "$changelog.tmp" "$changelog"
-    echo "$old -> $new. Describe the changes in $changelog and commit; merging into main publishes the release."
+    echo "$old -> $new. Add highlights to $changelog and merge, then publish a GitHub release tagged v$new."
 }
 
 case ${1:-} in

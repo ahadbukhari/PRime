@@ -1,0 +1,12 @@
+# How GitHub groups pull requests in generated release notes. Add the label to a pull request
+# to put it under that heading; unlabelled ones are listed under "Changes".
+changelog:
+  exclude:
+    labels: [skip-changelog]
+  categories:
+    - title: New
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: Changes
+      labels: ["*"]
