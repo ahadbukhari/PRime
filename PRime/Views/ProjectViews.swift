@@ -79,10 +79,7 @@ struct ProjectBoardView: View {
                     Label("Board", systemImage: "rectangle.split.3x1").tag(Tab.board)
                     Label("Overview", systemImage: "doc.richtext").tag(Tab.overview)
                 }
-                .pickerStyle(.segmented)
-                .labelStyle(.titleAndIcon)
-                .labelsHidden()
-                .fixedSize()
+                .segmentedStyle()
             }
             if let error {
                 Text(error)

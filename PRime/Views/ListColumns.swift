@@ -75,17 +75,22 @@ struct ColumnHeader<Controls: View>: View {
     @ViewBuilder let controls: Controls
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text("\(count)").font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                controls
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                Text(count == 1 ? "1 item" : "\(count) items")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
-            .padding(.horizontal, 20)
-            .frame(height: 46)
-            Rectangle().fill(Theme.line).frame(height: 1)
+            Spacer()
+            GlassEffectContainer {
+                HStack(spacing: 6) { controls.headerButtonStyle() }
+            }
         }
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
     }
 }
 
@@ -157,49 +162,48 @@ struct ItemListColumn: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ColumnHeader(title: title, count: visible.count) {
-                Menu {
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                    Divider()
-                    Toggle("Group by Repository", isOn: $grouped)
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                if grouped {
+                    GroupedRows(groups: groups, store: store) { row($0) }
+                } else {
+                    ForEach(visible) { row($0) }
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .help("Sort")
+                if let key = historyKey { historyFooter(key) }
             }
-            if filter != nil { stateBar }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    if grouped {
-                        GroupedRows(groups: groups, store: store) { row($0) }
-                    } else {
-                        ForEach(visible) { row($0) }
+            .padding(8)
+        }
+        .overlay {
+            if visible.isEmpty {
+                if isLoading {
+                    ProgressView()
+                } else {
+                    // Searching covers what is loaded, so older pages stay reachable.
+                    VStack(spacing: 8) {
+                        EmptyState(title: emptyTitle, symbol: past?.error == nil ? "checkmark" : "exclamationmark.triangle",
+                                   message: past?.error ?? "")
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let key = historyKey, store.canLoadOlder(key) { olderButton(key) }
                     }
-                    if let key = historyKey { historyFooter(key) }
                 }
-                .padding(8)
             }
-            .overlay {
-                if visible.isEmpty {
-                    if isLoading {
-                        ProgressView()
-                    } else {
-                        // Searching covers what is loaded, so older pages stay reachable.
-                        VStack(spacing: 8) {
-                            EmptyState(title: emptyTitle, symbol: past?.error == nil ? "checkmark" : "exclamationmark.triangle",
-                                       message: past?.error ?? "")
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let key = historyKey, store.canLoadOlder(key) { olderButton(key) }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ColumnHeader(title: title, count: visible.count) {
+                    Menu {
+                        Picker("Sort by", selection: $sort) {
+                            ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Toggle("Group by Repository", isOn: $grouped)
+                    } label: {
+                        Label("Options", systemImage: "arrow.up.arrow.down")
                     }
+                    .help("Sort")
                 }
+                if filter != nil { stateBar }
             }
         }
         // Pin the first item once, so background refreshes never swap what is being read.
@@ -224,16 +228,12 @@ struct ItemListColumn: View {
 
     private var stateBar: some View {
         @Bindable var store = store
-        return VStack(spacing: 0) {
-            Picker("State", selection: $store.prState) {
-                ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            Rectangle().fill(Theme.line).frame(height: 1)
+        return Picker("State", selection: $store.prState) {
+            ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
         }
+        .segmentedStyle(fill: true)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -290,48 +290,47 @@ struct RepoListColumn: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ColumnHeader(title: owner ?? "All Repositories", count: visible.count) {
-                Menu {
-                    Picker("Owner", selection: $owner) {
-                        Text("All Owners").tag(String?.none)
-                        ForEach(Set(store.repos.map(\.owner)).sorted(), id: \.self) { Text($0).tag(String?.some($0)) }
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(visible) { repo in
+                    Button {
+                        store.repoTab = .pullRequests
+                        store.selected = .repo(repo)
+                        store.path = []
+                    } label: {
+                        RepoRow(repo: repo, isSelected: isSelected(repo))
                     }
-                    .pickerStyle(.inline)
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
+                    .buttonStyle(.plain)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .help("Filter and sort")
             }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(visible) { repo in
-                        Button {
-                            store.repoTab = .pullRequests
-                            store.selected = .repo(repo)
-                            store.path = []
-                        } label: {
-                            RepoRow(repo: repo, isSelected: isSelected(repo))
+            .padding(8)
+        }
+        .overlay {
+            if visible.isEmpty {
+                if store.isLoading && store.repos.isEmpty {
+                    ProgressView("Loading repositories…")
+                } else {
+                    EmptyState(title: "No repositories", symbol: "folder")
+                }
+            }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ColumnHeader(title: owner ?? "All Repositories", count: visible.count) {
+                    Menu {
+                        Picker("Owner", selection: $owner) {
+                            Text("All Owners").tag(String?.none)
+                            ForEach(Set(store.repos.map(\.owner)).sorted(), id: \.self) { Text($0).tag(String?.some($0)) }
                         }
-                        .buttonStyle(.plain)
+                        .pickerStyle(.inline)
+                        Picker("Sort by", selection: $sort) {
+                            ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Options", systemImage: "line.3.horizontal.decrease")
                     }
-                }
-                .padding(8)
-            }
-            .overlay {
-                if visible.isEmpty {
-                    if store.isLoading && store.repos.isEmpty {
-                        ProgressView("Loading repositories…")
-                    } else {
-                        EmptyState(title: "No repositories", symbol: "folder")
-                    }
+                    .help("Filter and sort")
                 }
             }
         }

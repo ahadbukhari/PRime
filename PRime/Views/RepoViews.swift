@@ -100,9 +100,8 @@ struct RepoDetailView: View {
                         Text("Releases (\(releases.count))").tag(RepoTab.releases)
                         Text("README").tag(RepoTab.readme)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 520)
+                    .segmentedStyle(fill: true)
+                    .frame(maxWidth: 560)
                     if let error {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }

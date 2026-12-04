@@ -91,71 +91,67 @@ struct NotificationListColumn: View {
     private var isFiltered: Bool { !store.search.isEmpty || reason != .all }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ColumnHeader(title: reason == .all ? "Inbox" : reason.rawValue, count: visible.count) {
-                if store.inbox.isMarkingAll { ProgressView().controlSize(.small) }
-                Button {
-                    confirmMarkAll = true
-                } label: {
-                    Image(systemName: "checkmark.circle")
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                if grouped {
+                    GroupedRows(groups: visible.groupedByRepo(\.repo), store: store) { row($0) }
+                } else {
+                    ForEach(visible) { row($0) }
                 }
-                .buttonStyle(.plain)
-                .disabled(store.isDemo || store.inbox.isMarkingAll || store.unreadNotificationCount == 0)
-                .help(store.isDemo ? "Actions are turned off while showing demo data." : "Mark all as read")
-                .accessibilityLabel("Mark all as read")
-                Menu {
-                    Picker("Reason", selection: $reason) {
-                        ForEach(ReasonFilter.allCases) { Text($0.rawValue).tag($0) }
+                if !unreadOnly && store.canLoadOlderNotifications {
+                    Button(store.inbox.isLoadingMore ? "Loading…" : "Load Older") {
+                        Task { await store.loadOlderNotifications() }
                     }
-                    .pickerStyle(.inline)
-                    Divider()
-                    Toggle("Group by Repository", isOn: $grouped)
-                } label: {
-                    Image(systemName: reason == .all ? "line.3.horizontal.decrease"
-                          : "line.3.horizontal.decrease.circle.fill")
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .help("Filter by reason")
-            }
-            Picker("Show", selection: $unreadOnly) {
-                Text(store.inbox.hasMoreUnread ? "Unread (\(store.unreadNotificationCount)+)" : "Unread").tag(true)
-                Text("All").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 2)
-            if let error = store.inbox.error, !store.inbox.items.isEmpty {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .buttonStyle(ActionStyle())
+                    .disabled(store.inbox.isLoadingMore)
                     .padding(.top, 8)
-            }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    if grouped {
-                        GroupedRows(groups: visible.groupedByRepo(\.repo), store: store) { row($0) }
-                    } else {
-                        ForEach(visible) { row($0) }
-                    }
-                    if !unreadOnly && store.canLoadOlderNotifications {
-                        Button(store.inbox.isLoadingMore ? "Loading…" : "Load Older") {
-                            Task { await store.loadOlderNotifications() }
-                        }
-                        .buttonStyle(ActionStyle())
-                        .disabled(store.inbox.isLoadingMore)
-                        .padding(.top, 8)
-                    }
                 }
-                .padding(8)
             }
-            .overlay {
-                if visible.isEmpty { emptyState }
+            .padding(8)
+        }
+        .overlay {
+            if visible.isEmpty { emptyState }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ColumnHeader(title: reason == .all ? "Inbox" : reason.rawValue, count: visible.count) {
+                    if store.inbox.isMarkingAll { ProgressView().controlSize(.small) }
+                    Button {
+                        confirmMarkAll = true
+                    } label: {
+                        Label("Mark all as read", systemImage: "checkmark.circle")
+                    }
+                    .disabled(store.isDemo || store.inbox.isMarkingAll || store.unreadNotificationCount == 0)
+                    .help(store.isDemo ? "Actions are turned off while showing demo data." : "Mark all as read")
+                    .accessibilityLabel("Mark all as read")
+                    Menu {
+                        Picker("Reason", selection: $reason) {
+                            ForEach(ReasonFilter.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Toggle("Group by Repository", isOn: $grouped)
+                    } label: {
+                        Label("Filter", systemImage: reason == .all ? "line.3.horizontal.decrease"
+                              : "line.3.horizontal.decrease.circle.fill")
+                    }
+                    .help("Filter by reason")
+                }
+                Picker("Show", selection: $unreadOnly) {
+                    Text(store.inbox.hasMoreUnread ? "Unread (\(store.unreadNotificationCount)+)" : "Unread").tag(true)
+                    Text("All").tag(false)
+                }
+                .segmentedStyle(fill: true)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+                if let error = store.inbox.error, !store.inbox.items.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
             }
         }
         .confirmationDialog("Mark all notifications as read?", isPresented: $confirmMarkAll) {

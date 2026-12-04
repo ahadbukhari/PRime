@@ -67,9 +67,7 @@ struct NewPullRequestSheet: View {
                     Text("Write").tag(false)
                     Text("Preview").tag(true)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                .segmentedStyle()
             }
             Group {
                 if preview {

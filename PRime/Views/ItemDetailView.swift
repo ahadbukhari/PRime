@@ -42,7 +42,9 @@ struct ItemDetailView: View {
                             perform("Reopened #\(item.number).") { [item] in try await store.service.setState(item, open: true) }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(!canAct)
                 }
             }
@@ -69,9 +71,7 @@ struct ItemDetailView: View {
                             Text("Conversation").tag(0)
                             Text("Files (\(detail?.files.count ?? 0))").tag(1)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
+                        .segmentedStyle()
                     }
                     if tab == 0 {
                         conversation
@@ -255,9 +255,7 @@ struct ItemDetailView: View {
                         Image(systemName: "pencil").tag(false).help("Write")
                         Image(systemName: "eye").tag(true).help("Preview")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    .segmentedStyle()
                     ControlGroup {
                         Button("Bold", systemImage: "bold") { insert("**bold text**") }
                         Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { insert("`code`") }
@@ -366,14 +364,15 @@ struct DetailBar<Context: View, Actions: View>: View {
                 Spacer(minLength: 8)
                 actions
                 if let url {
-                    Link(destination: url) { Image(systemName: "safari") }
+                    Link(destination: url) { Label("Open on GitHub", systemImage: "safari") }
+                        .headerButtonStyle()
                         .foregroundStyle(.primary)
                         .help("Open on GitHub")
                 }
             }
             .font(.system(size: 13))
             .padding(.horizontal, 20)
-            .frame(height: 46)
+            .frame(height: 52)
             Rectangle().fill(Theme.line).frame(height: 1)
         }
     }

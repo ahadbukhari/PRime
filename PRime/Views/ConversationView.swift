@@ -47,9 +47,7 @@ struct ConversationView: View {
                     Picker("Show", selection: $filter) {
                         ForEach(ConversationFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    .segmentedStyle()
                 }
             }
             LazyVStack(alignment: .leading, spacing: 0) {
