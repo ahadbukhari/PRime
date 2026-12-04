@@ -47,6 +47,8 @@ struct RepoDetailView: View {
     @State private var readme: String?
     @State private var runs: [WorkflowRun] = []
     @State private var runsError: String?
+    @State private var releases: [RepoRelease] = []
+    @State private var releasesError: String?
     @State private var showDispatch = false
     @State private var isLoading = true
     @State private var error: String?
@@ -91,14 +93,15 @@ struct RepoDetailView: View {
                         }
                     }
                     Picker("Section", selection: $store.repoTab) {
-                        Text("Pull Requests (\(prs.count))").tag(RepoTab.pullRequests)
+                        Text("PRs (\(prs.count))").tag(RepoTab.pullRequests)
                         Text("Issues (\(issues.count))").tag(RepoTab.issues)
                         Text("Actions (\(runs.count))").tag(RepoTab.actions)
+                        Text("Releases (\(releases.count))").tag(RepoTab.releases)
                         Text("README").tag(RepoTab.readme)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .fixedSize()
+                    .frame(maxWidth: 520)
                     if let error {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
@@ -143,6 +146,9 @@ struct RepoDetailView: View {
                     }
                 }
                 .card(padding: 6)
+            case .releases:
+                ReleaseList(repo: repo, releases: releases, runs: runs, error: releasesError, store: store,
+                            reload: loadReleases)
             case .readme:
                 if let readme {
                     MarkdownView(text: readme)
@@ -165,6 +171,7 @@ struct RepoDetailView: View {
             prs = (DemoData.pullRequests[.involved] ?? []).filter { $0.repo == repo.fullName }
             issues = DemoData.issues.filter { $0.repo == repo.fullName }
             runs = DemoData.runs.filter { $0.repo == repo.fullName }
+            releases = DemoData.releases(in: repo)
             readme = "# \(repo.name)\n\n\(repo.description)\n\n## Getting started\n- Clone the repository\n- Open it in Xcode"
             isLoading = false
             return
@@ -183,11 +190,22 @@ struct RepoDetailView: View {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
         isLoading = false
+        await loadReleases()
         do {
             runs = try await store.service.runs(in: repo.fullName, limit: 30)
             runsError = nil
         } catch {
             if !Task.isCancelled { runsError = error.localizedDescription }
+        }
+    }
+
+    private func loadReleases() async {
+        guard !store.isDemo else { return }
+        do {
+            releases = try await store.service.releases(in: repo.fullName)
+            releasesError = nil
+        } catch {
+            if !Task.isCancelled { releasesError = error.localizedDescription }
         }
     }
 }

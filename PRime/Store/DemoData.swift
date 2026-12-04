@@ -107,6 +107,21 @@ enum DemoData {
                           repo: repo)
     }
 
+    static func releases(in repo: Repo) -> [RepoRelease] {
+        func release(_ id: Int, _ tag: String, _ notes: String, draft: Bool, hours: Double,
+                     assets: [RepoRelease.Asset]) -> RepoRelease {
+            RepoRelease(id: id, tag_name: tag, name: nil, body: notes, draft: draft, prerelease: false,
+                    created_at: ago(hours), published_at: draft ? nil : ago(hours), html_url: repo.url,
+                    author: .init(login: "octocat", avatar_url: nil), assets: assets)
+        }
+        return [
+            release(2, "v1.3.0", "## What's Changed\n- Offline caching", draft: true, hours: 3, assets: []),
+            release(1, "v1.2.0", "## What's Changed\n- Faster refresh\n- Fixed token expiry", draft: false, hours: 90,
+                    assets: [.init(id: 1, name: "\(repo.name)-1.2.0.dmg", size: 4_200_000, download_count: 37,
+                                   browser_download_url: repo.url)]),
+        ]
+    }
+
     static let notifications = [
         notification(1001, "PullRequest", samplePRs[0].title, "octocat/pulse", reason: "review_requested", path: "pulls/142", hours: 0.5),
         notification(1002, "Issue", issues[0].title, "octocat/pulse", reason: "mention", path: "issues/54", hours: 2),
