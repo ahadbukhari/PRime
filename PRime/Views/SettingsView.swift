@@ -50,11 +50,11 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "arrow.triangle.pull")
-                .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 84, height: 84)
-                .background(Theme.blue.gradient, in: .rect(cornerRadius: 20))
+            Image(.appMark)
+                .resizable()
+                .frame(width: 104, height: 104)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
+                .accessibilityHidden(true)
             Text("Welcome to PRime").font(.largeTitle.bold())
             Text("Your repositories, pull requests, issues and projects in one native app.")
                 .foregroundStyle(.secondary)
