@@ -11,7 +11,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses
 - Menu bar item and notifications for new pull requests
-- Light, dark or system appearance
+- Follows the macOS light or dark theme, or pick one in Settings
 
 ## Requirements
 
