@@ -1,0 +1,66 @@
+import Foundation
+
+extension GitHubService {
+    func runs(in repo: String, limit: Int) async throws -> [WorkflowRun] {
+        nonisolated struct Response: Decodable { let workflow_runs: [WorkflowRun] }
+        let data = try await rest("/repos/\(repo)/actions/runs?per_page=\(limit)")
+        return try decoder.decode(Response.self, from: data).workflow_runs
+    }
+
+    func run(_ id: Int, in repo: String) async throws -> WorkflowRun {
+        try decoder.decode(WorkflowRun.self, from: try await rest("/repos/\(repo)/actions/runs/\(id)"))
+    }
+
+    func jobs(for run: WorkflowRun) async throws -> [WorkflowJob] {
+        nonisolated struct Response: Decodable { let jobs: [WorkflowJob] }
+        let data = try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/jobs?per_page=100")
+        return try decoder.decode(Response.self, from: data).jobs
+    }
+
+    func workflows(in repo: String) async throws -> [Workflow] {
+        nonisolated struct Response: Decodable { let workflows: [Workflow] }
+        let data = try await rest("/repos/\(repo)/actions/workflows?per_page=100")
+        return try decoder.decode(Response.self, from: data).workflows
+    }
+
+    /// The last lines of a job's plain-text log.
+    func log(for job: WorkflowJob, in repo: String, lastLines: Int = 1500) async throws -> String {
+        let request = try makeRequest("/repos/\(repo)/actions/jobs/\(job.id)/logs")
+        let (data, response) = try await session.data(for: request, delegate: DropAuthorizationOnRedirect())
+        try validate(response, data)
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.suffix(lastLines).joined(separator: "\n")
+    }
+
+    func rerun(_ run: WorkflowRun, failedOnly: Bool) async throws {
+        try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/\(failedOnly ? "rerun-failed-jobs" : "rerun")",
+                       method: "POST")
+    }
+
+    func cancel(_ run: WorkflowRun) async throws {
+        try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/cancel", method: "POST")
+    }
+
+    /// Starts a workflow that declares the `workflow_dispatch` trigger.
+    func dispatch(_ workflow: Workflow, in repo: String, ref: String, inputs: [String: String]) async throws {
+        nonisolated struct Payload: Encodable {
+            let ref: String
+            let inputs: [String: String]
+        }
+        try await rest("/repos/\(repo)/actions/workflows/\(workflow.id)/dispatches", method: "POST",
+                       body: Payload(ref: ref, inputs: inputs))
+    }
+}
+
+/// Log downloads redirect to a pre-signed storage URL; the GitHub token must not travel there.
+nonisolated private final class DropAuthorizationOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        var request = request
+        if request.url?.host() != "api.github.com" {
+            request.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(request)
+    }
+}

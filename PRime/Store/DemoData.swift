@@ -1,0 +1,132 @@
+#if DEBUG
+import Foundation
+
+/// Sample content for previewing the UI without a token: launch with `--demo`.
+enum DemoData {
+    static let viewer = Viewer(login: "octocat", name: "Mona Octocat", avatarURL: nil)
+
+    private static func ago(_ hours: Double) -> Date { .now.addingTimeInterval(-hours * 3600) }
+
+    private static func pr(_ n: Int, _ title: String, _ repo: String, ci: CIStatus,
+                           review: ReviewStatus, hours: Double, draft: Bool = false) -> WorkItem {
+        var item = WorkItem(id: "pr\(n)", kind: .pullRequest, title: title)
+        item.number = n
+        item.repo = repo
+        item.author = "hubot"
+        item.ciStatus = ci
+        item.reviewStatus = review
+        item.isDraftPR = draft
+        item.additions = n * 3
+        item.deletions = n
+        item.commentCount = n % 5
+        item.updatedAt = ago(hours)
+        item.headBranch = "feature/branch-\(n)"
+        item.baseBranch = "main"
+        item.mergeable = "MERGEABLE"
+        item.commitCount = 1
+        item.body = "## Summary\nThis change improves **performance** and fixes `a bug`.\n\n- [x] Tests added\n- Docs updated\n\n```swift\nlet answer = 42\n```"
+        return item
+    }
+
+    private static func issue(_ n: Int, _ title: String, _ repo: String, label: String, color: String) -> WorkItem {
+        var item = WorkItem(id: "is\(n)", kind: .issue, title: title)
+        item.number = n
+        item.repo = repo
+        item.author = "octocat"
+        item.labels = [IssueLabel(name: label, color: color)]
+        item.updatedAt = ago(Double(n))
+        return item
+    }
+
+    private static let samplePRs = [
+        pr(142, "Add offline caching for repository list", "octocat/pulse", ci: .success, review: .reviewRequired, hours: 1),
+        pr(87, "Fix crash when token expires during refresh", "octocat/pulse", ci: .failure, review: .changesRequested, hours: 5),
+        pr(311, "Redesign settings screen", "acme/website", ci: .pending, review: .approved, hours: 26),
+        pr(12, "Experiment: new diff renderer", "acme/tools", ci: .none, review: .none, hours: 80, draft: true)
+    ]
+
+    static let pullRequests: [PRFilter: [WorkItem]] = [
+        .reviewRequested: Array(samplePRs.prefix(2)),
+        .created: Array(samplePRs.suffix(2)),
+        .assigned: [samplePRs[1]],
+        .myRepos: Array(samplePRs.prefix(2)),
+        .involved: samplePRs
+    ]
+
+    static let issues = [
+        issue(54, "Menu bar icon is blurry on external display", "octocat/pulse", label: "bug", color: "d73a4a"),
+        issue(61, "Support multiple accounts", "octocat/pulse", label: "enhancement", color: "a2eeef"),
+        issue(9, "Write onboarding documentation", "acme/website", label: "documentation", color: "0075ca")
+    ]
+
+    private static func repo(_ name: String, _ text: String, _ language: String, _ color: String,
+                             prs: Int, issues: Int, stars: Int, isPrivate: Bool, hours: Double) -> Repo {
+        Repo(id: name, fullName: name, description: text, url: URL(string: "https://github.com/\(name)")!,
+             isPrivate: isPrivate, isFork: false, isArchived: false, stars: stars, forks: stars / 6,
+             openPRs: prs, openIssues: issues, language: language, languageColor: color,
+             defaultBranch: "main", pushedAt: ago(hours))
+    }
+
+    static let repos = [
+        repo("octocat/pulse", "Native macOS client for GitHub", "Swift", "#F05138", prs: 2, issues: 2, stars: 128, isPrivate: false, hours: 1),
+        repo("acme/website", "Marketing site and documentation", "TypeScript", "#3178c6", prs: 1, issues: 1, stars: 14, isPrivate: true, hours: 30),
+        repo("acme/tools", "Internal developer tooling", "Python", "#3572A5", prs: 1, issues: 0, stars: 3, isPrivate: true, hours: 90),
+        repo("octocat/dotfiles", "My machine setup", "Shell", "#89e051", prs: 0, issues: 0, stars: 7, isPrivate: false, hours: 400)
+    ]
+
+    static let projects = [
+        Project(id: "p1", number: 1, title: "Pulse Roadmap", summary: "What ships next", owner: "octocat",
+                url: URL(string: "https://github.com/users/octocat/projects/1")!, isClosed: false,
+                itemCount: 5, updatedAt: ago(2)),
+        Project(id: "p2", number: 4, title: "Website Relaunch", summary: "Q1 redesign", owner: "acme",
+                url: URL(string: "https://github.com/orgs/acme/projects/4")!, isClosed: false,
+                itemCount: 5, updatedAt: ago(48))
+    ]
+
+    private static func run(_ id: Int, _ title: String, _ repo: String, _ workflow: String,
+                            status: String, conclusion: String?, hours: Double) -> WorkflowRun {
+        WorkflowRun(id: id, name: workflow, display_title: title, run_number: id, run_attempt: 1, event: "push",
+                    status: status, conclusion: conclusion, head_branch: "main", head_sha: "9f2c1ab4de",
+                    html_url: URL(string: "https://github.com/\(repo)/actions")!,
+                    actor: .init(login: "octocat", avatar_url: nil), repository: .init(full_name: repo),
+                    created_at: ago(hours), run_started_at: ago(hours), updated_at: ago(hours - 0.05))
+    }
+
+    static let runs = [
+        run(231, "Add offline caching for repository list", "octocat/pulse", "CI", status: "in_progress", conclusion: nil, hours: 0.2),
+        run(230, "Fix crash when token expires", "octocat/pulse", "CI", status: "completed", conclusion: "failure", hours: 5),
+        run(88, "Redesign settings screen", "acme/website", "Deploy", status: "completed", conclusion: "success", hours: 26),
+        run(41, "Nightly checks", "acme/tools", "Nightly", status: "completed", conclusion: "cancelled", hours: 50)
+    ]
+
+    static func jobs(for run: WorkflowRun) -> [WorkflowJob] {
+        let outcome = run.conclusion
+        return [
+            WorkflowJob(id: 1, name: "build", status: "completed", conclusion: "success", started_at: ago(5), completed_at: ago(4.97),
+                        steps: [.init(number: 1, name: "Set up job", status: "completed", conclusion: "success"),
+                                .init(number: 2, name: "Build", status: "completed", conclusion: "success")]),
+            WorkflowJob(id: 2, name: "test", status: run.status ?? "completed", conclusion: outcome, started_at: ago(4.97),
+                        completed_at: outcome == nil ? nil : ago(4.9),
+                        steps: [.init(number: 1, name: "Set up job", status: "completed", conclusion: "success"),
+                                .init(number: 2, name: "Run tests", status: run.status ?? "completed", conclusion: outcome)])
+        ]
+    }
+
+    static func board(for project: Project) -> ProjectBoard {
+        ProjectBoard(
+            projectID: project.id, statusFieldID: "status",
+            columns: [
+                StatusOption(id: "todo", name: "Todo", color: "GREEN"),
+                StatusOption(id: "doing", name: "In Progress", color: "YELLOW"),
+                StatusOption(id: "done", name: "Done", color: "PURPLE")
+            ],
+            cards: [
+                ProjectCard(id: "c1", statusOptionID: "todo", item: issues[1]),
+                ProjectCard(id: "c2", statusOptionID: "todo", item: issues[2]),
+                ProjectCard(id: "c3", statusOptionID: "doing", item: samplePRs[0]),
+                ProjectCard(id: "c4", statusOptionID: "doing", item: issues[0]),
+                ProjectCard(id: "c5", statusOptionID: "done", item: samplePRs[2])
+            ])
+    }
+}
+#endif

@@ -1,0 +1,138 @@
+import SwiftUI
+
+extension Color {
+    /// Accepts "d73a4a" or "#d73a4a".
+    init(hex: String) {
+        let value = UInt64(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x888888
+        self.init(red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255)
+    }
+
+    /// Colour names used by GitHub Projects status options.
+    init(projectColor: String) {
+        self = switch projectColor {
+        case "BLUE": .blue
+        case "GREEN": .green
+        case "YELLOW": .yellow
+        case "ORANGE": .orange
+        case "RED": .red
+        case "PINK": .pink
+        case "PURPLE": .purple
+        default: .gray
+        }
+    }
+}
+
+extension View {
+    func card(padding: CGFloat = 14) -> some View {
+        self.padding(padding)
+            .background(Theme.surface, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+    }
+}
+
+struct Avatar: View {
+    let url: URL?
+    let login: String
+    var size: CGFloat = 20
+
+    var body: some View {
+        AsyncImage(url: url) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Circle()
+                .fill(.tint.opacity(0.2))
+                .overlay(Text(login.prefix(1).uppercased()).font(.system(size: size * 0.5, weight: .semibold)))
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+    }
+}
+
+struct Pill: View {
+    let text: String
+    var icon: String?
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let icon { Image(systemName: icon) }
+            Text(text)
+        }
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.14), in: .capsule)
+        .fixedSize()
+    }
+}
+
+struct LabelChips: View {
+    let labels: [IssueLabel]
+
+    var body: some View {
+        ForEach(labels.prefix(3)) { label in
+            HStack(spacing: 4) {
+                Circle().fill(Color(hex: label.color)).frame(width: 7, height: 7)
+                Text(label.name)
+            }
+            .font(.caption2)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color(hex: label.color).opacity(0.14), in: .capsule)
+            .lineLimit(1)
+        }
+    }
+}
+
+extension WorkItem {
+    var symbol: String {
+        switch kind {
+        case .pullRequest: state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull"
+        case .issue: state == .closed ? "checkmark.circle" : "smallcircle.filled.circle"
+        case .draft: "square.and.pencil"
+        }
+    }
+
+    var tint: Color {
+        if kind == .draft || isDraftPR { return .gray }
+        return switch state {
+        case .open: .green
+        case .merged: .purple
+        case .closed: kind == .issue ? .purple : .red
+        }
+    }
+
+    var reference: String {
+        kind == .draft ? "Draft" : "\(repo) #\(number)"
+    }
+}
+
+struct CIIndicator: View {
+    let status: CIStatus
+
+    var body: some View {
+        switch status {
+        case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Checks passed")
+        case .failure: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).help("Checks failed")
+        case .pending: Image(systemName: "clock.fill").foregroundStyle(.orange).help("Checks running")
+        case .none: EmptyView()
+        }
+    }
+}
+
+struct ReviewBadge: View {
+    let status: ReviewStatus
+
+    var body: some View {
+        switch status {
+        case .approved: Pill(text: "Approved", icon: "checkmark.seal.fill", color: .green)
+        case .changesRequested: Pill(text: "Changes requested", icon: "exclamationmark.triangle.fill", color: .orange)
+        case .reviewRequired: Pill(text: "Review required", icon: "eye.fill", color: .blue)
+        case .none: EmptyView()
+        }
+    }
+}
+

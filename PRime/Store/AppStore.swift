@@ -1,0 +1,307 @@
+import Foundation
+import Observation
+
+enum SidebarSelection: Hashable {
+    case overview
+    case pullRequests(PRFilter)
+    case issues
+    case workflows
+    case repositories
+    case projects
+    case project(Project)
+}
+
+enum RepoTab: String, CaseIterable {
+    case pullRequests = "Pull Requests"
+    case issues = "Issues"
+    case actions = "Actions"
+    case readme = "README"
+}
+
+enum Route: Hashable {
+    case item(WorkItem)
+    case repo(Repo)
+    case run(WorkflowRun)
+}
+
+@MainActor
+@Observable
+final class AppStore {
+    // Navigation
+    var selection: SidebarSelection = .overview {
+        didSet {
+            guard selection != oldValue else { return }
+            path = []
+            selected = nil
+            search = ""
+        }
+    }
+    /// The row highlighted in the list column.
+    var selected: Route? {
+        didSet { if selected != oldValue { path = [] } }
+    }
+    /// Drill-down on top of the selected row (or of a full-width page).
+    var path: [Route] = []
+    var search = ""
+    var repoTab = RepoTab.pullRequests
+    /// Repository groups the user has folded away.
+    var collapsedRepos: Set<String> = []
+
+    // Data
+    private(set) var viewer: Viewer?
+    private(set) var pullRequests: [PRFilter: [WorkItem]] = [:]
+    private(set) var issues: [WorkItem] = []
+    private(set) var repos: [Repo] = []
+    private(set) var projects: [Project] = []
+    private(set) var projectsError: String?
+    private(set) var runs: [WorkflowRun] = []
+    private(set) var runsError: String?
+
+    // Status
+    private(set) var isSignedIn = false
+    private(set) var isLoading = false
+    private(set) var isConnecting = false
+    private(set) var lastUpdated: Date?
+    var errorMessage: String?
+
+    // Preferences
+    var refreshInterval: Int {
+        didSet {
+            UserDefaults.standard.set(refreshInterval, forKey: "refreshInterval")
+            if isSignedIn { startPolling() }
+        }
+    }
+    var notificationsEnabled: Bool {
+        didSet { UserDefaults.standard.set(notificationsEnabled, forKey: "notificationsEnabled") }
+    }
+
+    let service = GitHubService()
+    private(set) var isDemo = false
+    private var pollingTask: Task<Void, Never>?
+    private var knownPRs: Set<String>?
+    private var started = false
+    /// Bumped on sign-in and sign-out so that late responses from an old session are dropped.
+    private var generation = 0
+
+    init() {
+        let defaults = UserDefaults.standard
+        let interval = defaults.integer(forKey: "refreshInterval")
+        refreshInterval = interval > 0 ? interval : 120
+        notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
+    }
+
+    var reviewRequestCount: Int { pullRequests[.reviewRequested]?.count ?? 0 }
+
+    // MARK: - Session
+
+    func start() async {
+        guard !started else { return }
+        started = true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--demo") {
+            loadDemo()
+            return
+        }
+        #endif
+        guard let token = KeychainHelper.loadToken(), !token.isEmpty else { return }
+        await service.setToken(token)
+        isSignedIn = true
+        NotificationManager.requestPermission()
+        startPolling()
+    }
+
+    /// Validates the token against GitHub before storing it. Returns an error message on failure.
+    func connect(token: String) async -> String? {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return "Paste a token first." }
+        isConnecting = true
+        defer { isConnecting = false }
+        let candidate = GitHubService()
+        await candidate.setToken(token)
+        do {
+            let user = try await candidate.viewer()
+            reset()
+            guard KeychainHelper.saveToken(token) else { return "Could not save the token to your Keychain." }
+            await service.setToken(token)
+            viewer = user
+            isSignedIn = true
+            NotificationManager.requestPermission()
+            startPolling()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func signOut() {
+        KeychainHelper.deleteToken()
+        reset()
+        Task { await service.setToken("") }
+    }
+
+    private func reset() {
+        generation += 1
+        pollingTask?.cancel()
+        isSignedIn = false
+        isDemo = false
+        viewer = nil
+        pullRequests = [:]
+        issues = []
+        repos = []
+        projects = []
+        projectsError = nil
+        runs = []
+        runsError = nil
+        collapsedRepos = []
+        errorMessage = nil
+        lastUpdated = nil
+        knownPRs = nil
+        isLoading = false
+        selection = .overview
+        selected = nil
+        path = []
+        search = ""
+    }
+
+    // MARK: - Refresh
+
+    private func startPolling() {
+        pollingTask?.cancel()
+        pollingTask = Task {
+            var tick = 0
+            while !Task.isCancelled {
+                // Repositories and projects change slowly, so refresh them less often.
+                await refresh(everything: tick % 10 == 0)
+                tick += 1
+                try? await Task.sleep(for: .seconds(refreshInterval))
+            }
+        }
+    }
+
+    func refresh(everything: Bool = true) async {
+        guard isSignedIn, !isDemo, !isLoading else { return }
+        let session = generation
+        isLoading = true
+        defer { if session == generation { isLoading = false } }
+        do {
+            if viewer == nil {
+                let user = try await service.viewer()
+                guard session == generation else { return }
+                viewer = user
+            }
+            guard let login = viewer?.login else { return }
+
+            async let prs = fetchPullRequests(login: login)
+            async let assigned = service.search("is:issue is:open archived:false sort:updated-desc involves:@me")
+            let (newPRs, newIssues) = try await (prs, assigned)
+            guard session == generation else { return }
+            pullRequests = newPRs
+            issues = newIssues
+            notifyAboutNewPRs()
+
+            if everything {
+                let newRepos = try await service.repositories()
+                guard session == generation else { return }
+                repos = newRepos
+                await refreshProjects(session: session)
+            }
+            await refreshRuns(session: session)
+            guard session == generation else { return }
+            lastUpdated = .now
+            errorMessage = nil
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+            if session == generation { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func refreshProjects(session: Int) async {
+        do {
+            let result = try await service.projects()
+            guard session == generation else { return }
+            projects = result
+            projectsError = nil
+        } catch {
+            if session == generation { projectsError = error.localizedDescription }
+        }
+    }
+
+    /// GitHub has no cross-repository run list, so ask the most recently pushed repositories.
+    private func refreshRuns(session: Int) async {
+        let targets = repos.filter { !$0.isArchived }.prefix(20).map(\.fullName)
+        guard !targets.isEmpty else { return }
+        let service = service
+        let results = await withTaskGroup(of: Result<[WorkflowRun], Error>.self) { group in
+            for repo in targets {
+                group.addTask {
+                    do { return .success(try await service.runs(in: repo, limit: 8)) }
+                    catch { return .failure(error) }
+                }
+            }
+            var all: [Result<[WorkflowRun], Error>] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        guard session == generation, !Task.isCancelled else { return }
+        let loaded = results.compactMap { try? $0.get() }
+        if loaded.isEmpty, case .failure(let error) = results.first {
+            runsError = error.localizedDescription
+        } else {
+            runs = loaded.flatMap { $0 }.sorted { $0.created_at > $1.created_at }
+            runsError = nil
+        }
+    }
+
+    /// Keeps the list in step with a run that was just reloaded.
+    func update(_ run: WorkflowRun) {
+        if let index = runs.firstIndex(where: { $0.id == run.id }), runs[index] != run {
+            runs[index] = run
+        }
+    }
+
+    private func fetchPullRequests(login: String) async throws -> [PRFilter: [WorkItem]] {
+        let service = service
+        return try await withThrowingTaskGroup(of: (PRFilter, [WorkItem]).self) { group in
+            for filter in PRFilter.allCases {
+                let query = filter.searchQuery(login: login)
+                group.addTask { (filter, try await service.search(query)) }
+            }
+            var result: [PRFilter: [WorkItem]] = [:]
+            for try await (filter, items) in group { result[filter] = items }
+            return result
+        }
+    }
+
+    private func notifyAboutNewPRs() {
+        let watched = (pullRequests[.reviewRequested] ?? []) + (pullRequests[.myRepos] ?? [])
+        if let knownPRs, notificationsEnabled {
+            var seen = knownPRs
+            let fresh = watched.filter { $0.author != viewer?.login && seen.insert($0.id).inserted }
+            for pr in fresh.prefix(3) {
+                NotificationManager.notify(title: "New pull request in \(pr.repo)",
+                                           body: "#\(pr.number): \(pr.title)")
+            }
+        }
+        knownPRs = (knownPRs ?? []).union(watched.map(\.id))
+    }
+
+    func open(_ route: Route) {
+        if case .repo = route { repoTab = .pullRequests }
+        path.append(route)
+    }
+
+    #if DEBUG
+    private func loadDemo() {
+        isDemo = true
+        isSignedIn = true
+        viewer = DemoData.viewer
+        pullRequests = DemoData.pullRequests
+        issues = DemoData.issues
+        repos = DemoData.repos
+        projects = DemoData.projects
+        runs = DemoData.runs
+        lastUpdated = .now
+    }
+    #endif
+}
