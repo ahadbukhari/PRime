@@ -1,0 +1,65 @@
+name: Build
+
+on:
+  # Every pull request merged into main lands here, builds, and is published as a release.
+  push:
+    branches: [main]
+  # Pull requests are built to catch breakage; nothing is published from them.
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the commit count
+          persist-credentials: false
+      - name: Build the disk image
+        run: scripts/build-dmg.sh
+      - name: Record the version
+        run: |
+          echo "$(scripts/version.sh current) $(scripts/version.sh build)" > dist/version.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PRime
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: PRime
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          read -r version build < dist/version.txt
+          # The app looks for tags of exactly this shape when checking for updates.
+          tag="v$version-$build"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already published."
+            exit 0
+          fi
+          gh release create "$tag" dist/*.dmg --target "$GITHUB_SHA" --latest \
+            --title "PRime $version (build $build)" --generate-notes

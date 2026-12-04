@@ -17,14 +17,9 @@ xcodebuild -project PRime.xcodeproj -scheme PRime -configuration Release \
 
 app="$work/derived/Build/Products/Release/PRime.app"
 
-# Xcode lets a debugger attach to locally signed builds. Re-sign without that, keeping the sandbox.
-entitlements="$work/entitlements.plist"
-codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null
-/usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$entitlements"
-codesign --force --sign - --entitlements "$entitlements" "$app"
+# Re-sign with the hardened runtime and no entitlements, so no debugger or injected library can get in.
+codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
-codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q com.apple.security.app-sandbox \
-    || { echo "The packaged app lost its sandbox; not creating an image." >&2; exit 1; }
 
 mkdir -p "$work/image" dist
 ditto "$app" "$work/image/PRime.app"

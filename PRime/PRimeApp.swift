@@ -17,6 +17,7 @@ enum Appearance: String, CaseIterable {
 @main
 struct PRimeApp: App {
     @State private var store = AppStore()
+    @State private var updater = Updater()
     @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some Scene {
@@ -29,9 +30,15 @@ struct PRimeApp: App {
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1280, height: 800)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkFromMenu() }
+                    .disabled(updater.isBusy)
+            }
+        }
 
         Settings {
-            SettingsView(store: store)
+            SettingsView(store: store, updater: updater)
                 .tint(Theme.blue)
         }
 
@@ -40,6 +47,8 @@ struct PRimeApp: App {
                 .tint(Theme.blue)
         } label: {
             MenuBarLabel(store: store)
+                // The status item always exists, so update checks start here.
+                .task { updater.start() }
         }
         .menuBarExtraStyle(.window)
     }
