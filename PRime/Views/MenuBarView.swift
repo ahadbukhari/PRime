@@ -115,7 +115,10 @@ struct MenuPanel: View {
             if snapshot.isSignedIn {
                 Avatar(url: snapshot.viewer?.avatarURL, login: snapshot.viewer?.login ?? "?", size: 32)
             } else {
-                IconTile(symbol: "arrow.triangle.pull", color: Theme.blue, size: 32)
+                Image(.appMark)
+                    .resizable()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(snapshot.isSignedIn ? snapshot.viewer?.name ?? snapshot.viewer?.login ?? "Connecting…" : "PRime")

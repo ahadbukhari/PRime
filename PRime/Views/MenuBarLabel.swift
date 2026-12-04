@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The status item: pull request symbol, review requests waiting, and a crossed circle when checks are failing.
+/// The status item: the PRime glyph, review requests waiting, and a crossed circle when checks are failing.
 struct MenuBarLabel: View {
     let store: AppStore
 
@@ -41,7 +41,7 @@ struct MenuBarLabel: View {
             pieces.append((nil, text, 3))
         }
 
-        symbol("arrow.triangle.pull", size: 13.5, weight: .semibold, gap: 0)
+        pieces.append((NSImage(resource: .menuBarGlyph), nil, 0))
         if reviews > 0 { number(reviews) }
         if failing > 0 {
             symbol("xmark.circle.fill", size: 12.5, weight: .semibold, gap: 7)

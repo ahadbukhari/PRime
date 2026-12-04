@@ -19,6 +19,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses
 - Menu bar item and notifications for new pull requests
+- Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**
 - Follows the macOS light or dark theme, or pick one in Settings
 
 ## Requirements
@@ -36,23 +37,31 @@ Then press ⌘R.
 
 ## Install
 
-Build a disk image, open it and drag PRime onto Applications:
+Download the disk image from the [latest release](https://github.com/ahadbukhari/PRime/releases/latest), open it and drag PRime onto Applications. Or build the same image yourself, written to `dist/PRime-<version>.dmg`:
 
 ```bash
 scripts/build-dmg.sh
 ```
 
-The image is written to `dist/PRime-<version>.dmg`. The app is signed to run locally and is not notarized, so macOS will block a copy downloaded on another Mac until you allow it in System Settings → Privacy & Security. After installing a new build, macOS may ask once to let PRime use its saved Keychain token.
+PRime is signed to run locally and is not notarized, so macOS blocks a downloaded copy the first time until you allow it in System Settings → Privacy & Security.
 
-## Versioning
+## Updates
 
-PRime uses [semantic versioning](https://semver.org). The version is `MARKETING_VERSION` in the Xcode project, the build number of a packaged app is the commit count, and both are shown in Settings. Changes are listed in the [changelog](CHANGELOG.md).
+Packaged builds check GitHub for a newer release after launch and every six hours (turn this off in Settings). Installing downloads the disk image, checks it against the SHA-256 checksum GitHub publishes, replaces the app and relaunches. Because there is no Apple Developer signature, that checksum and HTTPS are what you are trusting. macOS may ask once after each update to let PRime use its saved Keychain token.
+
+To replace itself, PRime runs without the App Sandbox, with the hardened runtime enabled.
+
+## Versioning and releases
+
+PRime uses [semantic versioning](https://semver.org). The version is `MARKETING_VERSION` in the Xcode project, the build number is the commit count, and both are shown in Settings. Changes are listed in the [changelog](CHANGELOG.md).
+
+Every merge into `main` runs the [Build workflow](.github/workflows/build.yml), which publishes the disk image as a release tagged `v<version>-<build>`. To start a new version:
 
 ```bash
 scripts/version.sh bump patch
 ```
 
-Use `minor` or `major` for bigger releases, fill in the new changelog entry, commit, and tag that commit on `main` as `v<version>`.
+Use `minor` or `major` for bigger releases and fill in the new changelog entry.
 
 ## Connecting your account
 
@@ -75,11 +84,11 @@ Debug builds can show sample data without a token: add `--demo` to the scheme's 
 | Folder | Contents |
 | --- | --- |
 | `PRime/Models` | Data types |
-| `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications |
+| `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications, updates |
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
 | `Design` | Script that draws the app icon |
-| `scripts` | Versioning and disk image build |
+| `scripts` | Versioning and disk image build; `.github/workflows` builds and publishes releases |
 
 ## License
 

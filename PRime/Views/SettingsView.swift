@@ -70,7 +70,10 @@ struct ConnectView: View {
 
 struct SettingsView: View {
     @Bindable var store: AppStore
+    let updater: Updater
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage(Updater.automaticKey) private var automaticUpdates = true
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
@@ -99,18 +102,35 @@ struct SettingsView: View {
             }
 
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.versionDescription)
+                LabeledContent("Version", value: updater.current.description)
+                Toggle("Check for updates automatically", isOn: $automaticUpdates)
+                    .disabled(!updater.canInstall)
+                LabeledContent(updateStatus) {
+                    if case .available(let release) = updater.state {
+                        Button(updater.canInstall ? "Install and Relaunch" : "View Release") {
+                            if updater.canInstall { updater.install(release) } else { openURL(release.page) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else if updater.isBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Check Now") { Task { await updater.check() } }
+                    }
+                }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 580)
+        .frame(width: 500, height: 660)
     }
-}
 
-private extension Bundle {
-    var versionDescription: String {
-        let version = infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = infoDictionary?["CFBundleVersion"] as? String ?? "?"
-        return "\(version) (build \(build))"
+    private var updateStatus: String {
+        switch updater.state {
+        case .idle: "Updates come from GitHub releases"
+        case .checking: "Checking…"
+        case .upToDate: "PRime is up to date"
+        case .available(let release): "Version \(release.version) is available"
+        case .installing: "Installing…"
+        case .failed(let message): message
+        }
     }
 }

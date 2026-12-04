@@ -25,7 +25,7 @@ apply() {
     awk -v heading="## $new - $(date -u +%Y-%m-%d)" \
         '!done && /^## / { print heading "\n\n- \n"; done = 1 } { print }' "$changelog" > "$changelog.tmp"
     mv "$changelog.tmp" "$changelog"
-    echo "$old -> $new. Describe the changes in $changelog, commit, then tag the commit on main: git tag v$new"
+    echo "$old -> $new. Describe the changes in $changelog and commit; merging into main publishes the release."
 }
 
 case ${1:-} in
