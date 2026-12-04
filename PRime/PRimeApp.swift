@@ -22,10 +22,16 @@ struct PRimeApp: App {
 
     var body: some Scene {
         Window("PRime", id: "main") {
-            RootView(store: store)
+            RootView(store: store, updater: updater)
                 .frame(minWidth: 1000, minHeight: 600)
                 .tint(Theme.blue)
                 .task { await store.start() }
+                #if DEBUG
+                .task {
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if arguments.contains("--demo") && arguments.contains("--fake-update") { await updater.simulateDownload() }
+                }
+                #endif
                 .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
         }
         .windowToolbarStyle(.unified)

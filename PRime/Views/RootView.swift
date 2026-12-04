@@ -2,15 +2,17 @@ import SwiftUI
 
 struct RootView: View {
     @Bindable var store: AppStore
+    let updater: Updater
     @State private var showNewIssue = false
+    @State private var showNewPullRequest = false
     @AppStorage("listWidth") private var listWidth = 390.0
     @FocusState private var searchFocused: Bool
 
     var body: some View {
         if store.isSignedIn {
             NavigationSplitView {
-                SidebarView(store: store)
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+                SidebarView(store: store, updater: updater)
+                    .navigationSplitViewColumnWidth(min: 270, ideal: 280, max: 340)
             } detail: {
                 VStack(spacing: 0) {
                     page.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -22,10 +24,21 @@ struct RootView: View {
                 .searchable(text: $store.search, placement: .toolbar, prompt: searchPrompt)
                 .searchFocused($searchFocused)
                 .background {
-                    Button("Find") { searchFocused = true }
-                        .keyboardShortcut("f", modifiers: .command)
-                        .opacity(0)
+                    Group {
+                        Button("Find") { searchFocused = true }
+                            .keyboardShortcut("f", modifiers: .command)
+                        ForEach(Array(SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
+                            Button(mode.rawValue) { store.show(mode) }
+                                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                        }
+                    }
+                    .opacity(0)
+                    .accessibilityHidden(true)
                 }
+            }
+            .onChange(of: store.location) { old, new in store.navigation.record(from: old, to: new) }
+            .sheet(isPresented: $showNewPullRequest) {
+                NewPullRequestSheet(initial: currentRepo, store: store) { store.open(.item($0)) }
             }
             .sheet(isPresented: $showNewIssue) {
                 NewIssueSheet(initial: currentRepo, store: store)
@@ -37,6 +50,7 @@ struct RootView: View {
 
     private var currentRepo: Repo? {
         if case .repo(let repo) = store.path.last ?? store.selected { return repo }
+        if case .repo(let repo) = store.selection { return repo }
         return nil
     }
 
@@ -46,8 +60,9 @@ struct RootView: View {
         case .notifications: "Inbox"
         case .pullRequests(let filter): filter.rawValue
         case .issues: "Issues"
-        case .workflows: "Workflows"
+        case .workflows(let filter): filter == .all ? "Workflows" : "\(filter.rawValue) Workflows"
         case .repositories: "Repositories"
+        case .repo(let repo): repo.name
         case .projects: "Projects"
         case .project(let project): project.title
         }
@@ -61,6 +76,7 @@ struct RootView: View {
         case .issues: "Search issues"
         case .workflows: "Search workflow runs"
         case .repositories: "Search repositories"
+        case .repo(let repo): "Search in \(repo.name)"
         case .projects: "Search projects"
         case .project(let project): "Search in \(project.title)"
         }
@@ -68,12 +84,15 @@ struct RootView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if !store.path.isEmpty {
-            ToolbarItem(placement: .navigation) {
-                Button("Back", systemImage: "chevron.left") { _ = store.path.popLast() }
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help("Back (⌘[)")
-            }
+        ToolbarItemGroup(placement: .navigation) {
+            Button("Back", systemImage: "chevron.left") { store.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!store.canGoBack)
+                .help("Back (⌘[)")
+            Button("Forward", systemImage: "chevron.right") { store.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!store.canGoForward)
+                .help("Forward (⌘])")
         }
         ToolbarItem(placement: .primaryAction) {
             Button {
@@ -88,6 +107,12 @@ struct RootView: View {
             .keyboardShortcut("r", modifiers: .command)
             .disabled(store.isLoading)
             .help("Refresh (⌘R)")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button("New Pull Request", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(store.repos.isEmpty)
+                .help("New Pull Request (⇧⌘N)")
         }
         ToolbarItem(placement: .primaryAction) {
             Button("New Issue", systemImage: "square.and.pencil") { showNewIssue = true }
@@ -109,12 +134,14 @@ struct RootView: View {
             split { NotificationListColumn(store: store) }
         case .issues:
             split { ItemListColumn(items: store.issues, title: "Issues", store: store) }
-        case .workflows:
-            split { RunListColumn(store: store) }
+        case .workflows(let filter):
+            split { RunListColumn(store: store, filter: filter).id(filter) }
         case .repositories:
             split { RepoListColumn(store: store) }
         case .overview:
             fullWidth { OverviewView(store: store) }
+        case .repo(let repo):
+            fullWidth { RepoDetailView(repo: repo, store: store).id(repo.id) }
         case .projects:
             fullWidth { ProjectListView(store: store) }
         case .project(let project):
@@ -177,97 +204,3 @@ struct RootView: View {
     }
 }
 
-/// A standard source list, so macOS supplies the translucent material, selection and sizing.
-struct SidebarView: View {
-    let store: AppStore
-    @AppStorage("showPullRequestSection") private var showPullRequests = true
-    @AppStorage("showProjectSection") private var showProjects = true
-    @Environment(\.openSettings) private var openSettings
-
-    private var selection: Binding<SidebarSelection?> {
-        Binding(get: { store.selection }, set: { if let value = $0 { store.selection = value } })
-    }
-
-    var body: some View {
-        List(selection: selection) {
-            Section {
-                row("Overview", "square.grid.2x2.fill", .overview)
-                row("Inbox", "tray.fill", .notifications, count: store.unreadNotificationCount)
-                row("Issues", "smallcircle.filled.circle.fill", .issues, count: store.issues.count)
-                row("Repositories", "folder.fill", .repositories, count: store.repos.count)
-                row("Workflows", "play.circle.fill", .workflows,
-                    count: store.runs.filter { $0.state.isActive }.count)
-            }
-            Section("Pull Requests", isExpanded: $showPullRequests) {
-                ForEach(PRFilter.allCases) { filter in
-                    row(filter.rawValue, filter.icon, .pullRequests(filter),
-                        count: store.pullRequests[filter]?.count ?? 0)
-                }
-            }
-            Section("Projects", isExpanded: $showProjects) {
-                row("All Projects", "square.stack.3d.up.fill", .projects)
-                ForEach(store.projects.filter { !$0.isClosed }) { project in
-                    row(project.title, "rectangle.split.3x1.fill", .project(project))
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-    }
-
-    private func row(_ title: String, _ symbol: String, _ target: SidebarSelection, count: Int = 0) -> some View {
-        Label {
-            Text(title).lineLimit(1)
-        } icon: {
-            Image(systemName: symbol)
-        }
-        .badge(count)
-        .tag(target)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            account
-            SettingsLink {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help("Settings (⌘,)")
-            .accessibilityLabel("Settings")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-
-    private var account: some View {
-        Menu {
-            Button("Settings…") { openSettings() }
-            Button("Refresh") { Task { await store.refresh() } }
-            Divider()
-            Button("Sign Out", role: .destructive) { store.signOut() }
-        } label: {
-            HStack(spacing: 9) {
-                Avatar(url: store.viewer?.avatarURL, login: store.viewer?.login ?? "?", size: 28)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(store.viewer?.name ?? store.viewer?.login ?? "Connecting…")
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Text(store.isDemo ? "Demo data" : store.viewer.map { "@\($0.login)" } ?? "")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
-            }
-            .contentShape(.rect)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-    }
-}

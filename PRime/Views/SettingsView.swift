@@ -247,6 +247,8 @@ private struct UpdateSettings: View {
                         if updater.canInstall { updater.install(release) } else { openURL(release.page) }
                     }
                     .buttonStyle(ActionStyle(prominent: true))
+                } else if case .downloading(let progress) = updater.state {
+                    DownloadBar(progress: progress).frame(width: 170)
                 } else if updater.isBusy {
                     ProgressView().controlSize(.small)
                 } else {
@@ -263,6 +265,7 @@ private struct UpdateSettings: View {
         case .checking: "Checking…"
         case .upToDate: "PRime is up to date."
         case .available(let release): "Version \(release.version) is available."
+        case .downloading: "Downloading the update…"
         case .installing: "Installing…"
         case .failed(let message): message
         }

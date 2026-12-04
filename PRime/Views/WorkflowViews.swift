@@ -58,28 +58,18 @@ struct RunRow: View {
 
 struct RunListColumn: View {
     let store: AppStore
-    @State private var filter = Filter.all
-
-    enum Filter: String, CaseIterable {
-        case all = "All Runs"
-        case failed = "Failed"
-        case active = "In Progress"
-    }
+    let filter: RunFilter
 
     private var visible: [WorkflowRun] {
-        store.runs.filter { run in
-            run.matches(store.search) && (filter == .all
-                || (filter == .failed && run.state == .failure)
-                || (filter == .active && run.state.isActive))
-        }
+        store.runs.filter { filter.includes($0) && $0.matches(store.search) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ColumnHeader(title: filter == .all ? "Workflows" : filter.rawValue, count: visible.count) {
                 Menu {
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker("Show", selection: Binding(get: { filter }, set: { store.selection = .workflows($0) })) {
+                        ForEach(RunFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.inline)
                 } label: {

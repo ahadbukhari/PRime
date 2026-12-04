@@ -41,6 +41,45 @@ nonisolated struct UpdateError: LocalizedError, Equatable {
     init(_ message: String) { errorDescription = message }
 }
 
+nonisolated struct DownloadProgress: Sendable, Equatable {
+    var received: Int64 = 0
+    /// Nil when the server does not say how big the file is.
+    var total: Int64?
+
+    var fraction: Double? {
+        total.flatMap { $0 > 0 ? min(Double(received) / Double($0), 1) : nil }
+    }
+
+    var label: String {
+        let done = received.formatted(.byteCount(style: .file))
+        guard let total, let fraction else { return "\(done) downloaded" }
+        return "\(fraction.formatted(.percent.precision(.fractionLength(0)))) · \(done) of \(total.formatted(.byteCount(style: .file)))"
+    }
+}
+
+nonisolated enum InstallStage: Sendable, Equatable {
+    case downloading(DownloadProgress)
+    case installing
+}
+
+/// Reports the bytes of one download as they arrive.
+nonisolated private final class DownloadObserver: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (DownloadProgress) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(report: @escaping @Sendable (DownloadProgress) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let report = report
+        observation = task.observe(\.countOfBytesReceived) { task, _ in
+            let expected = task.countOfBytesExpectedToReceive
+            report(DownloadProgress(received: task.countOfBytesReceived, total: expected > 0 ? expected : nil))
+        }
+    }
+}
+
 /// Finds, verifies and installs releases. Requests are anonymous: the user's token is never sent.
 nonisolated enum Updates {
     static let latestReleaseURL = URL(string: "https://api.github.com/repos/ahadbukhari/PRime/releases/latest")!
@@ -85,8 +124,14 @@ nonisolated enum Updates {
         }
     }
 
+    /// A download to a temporary file that says how far it has got.
+    @concurrent static func download(_ url: URL, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> (URL, URLResponse) {
+        try await URLSession.shared.download(from: url, delegate: DownloadObserver(report: progress))
+    }
+
     /// Downloads the release and swaps it in place of `app`. The old copy stays untouched if any step fails.
-    @concurrent static func install(_ release: Release, over app: URL, bundleID: String) async throws {
+    @concurrent static func install(_ release: Release, over app: URL, bundleID: String,
+                                    stage: @escaping @Sendable (InstallStage) -> Void) async throws {
         let files = FileManager.default
         let parent = app.deletingLastPathComponent()
         guard !app.path.hasPrefix("/Volumes/"), !app.path.contains("/AppTranslocation/"),
@@ -98,10 +143,12 @@ nonisolated enum Updates {
         let work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
         defer { try? files.removeItem(at: work) }
 
-        let (downloaded, response) = try await URLSession.shared.download(from: release.download)
+        stage(.downloading(DownloadProgress()))
+        let (downloaded, response) = try await download(release.download) { stage(.downloading($0)) }
         if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
             throw UpdateError("The download failed with status \(status).")
         }
+        stage(.installing)
         let image = work.appending(path: "update.dmg")
         try files.moveItem(at: downloaded, to: image)
 
