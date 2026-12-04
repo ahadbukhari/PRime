@@ -7,6 +7,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
 - **Review in the app**: description, conversation and diffs; comment, approve, request changes, close and reopen
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
+- **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
 - **Repositories** with README, open pull requests, issues and workflow runs; create issues
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses
