@@ -39,110 +39,99 @@ func union(_ paths: [CGPath]) -> CGPath {
     paths.dropFirst().reduce(paths[0]) { $0.union($1) }
 }
 
-/// A commit: a disc with a hole, cut out of whatever line runs into it.
-func punched(_ lines: [CGPath], nodes: [CGPoint], radius: Double, hole: Double) -> CGPath {
-    var shape = union(lines + nodes.map { disc($0, radius) })
-    for node in nodes { shape = shape.subtracting(disc(node, hole)) }
-    return shape
-}
-
-/// The mathematical prime mark (′): a tapered, slanted tick.
-func prime(at c: CGPoint, scale: Double = 1) -> CGPath {
-    let top = pt(c.x + 30 * scale, c.y - 66 * scale)
-    let bottom = pt(c.x - 30 * scale, c.y + 66 * scale)
-    let (wide, narrow) = (46 * scale, 19 * scale)
-    let angle = atan2(bottom.y - top.y, bottom.x - top.x)
-    let path = CGMutablePath()
-    path.addArc(center: top, radius: wide, startAngle: angle + .pi / 2, endAngle: angle - .pi / 2, clockwise: false)
-    path.addArc(center: bottom, radius: narrow, startAngle: angle - .pi / 2, endAngle: angle + .pi / 2, clockwise: false)
-    path.closeSubpath()
-    return path
-}
-
 // MARK: - Concepts
+
+/// A top-to-bottom or angled gradient. Points are fractions of the layer's canvas.
+struct Paint {
+    let from: RGB, to: RGB
+    var start = CGPoint(x: 0.5, y: 0)
+    var stop = CGPoint(x: 0.5, y: 1)
+
+    var json: [String: Any] {
+        ["linear-gradient": [from.icon, to.icon],
+         "orientation": ["start": ["x": start.x, "y": start.y], "stop": ["x": stop.x, "y": stop.y]]]
+    }
+}
 
 struct Layer {
     let name: String
     let path: CGPath
-    let color: RGB
+    let light: Paint
+    var dark: Paint? = nil
+    /// 0 is solid; higher values let what is behind show through the glass.
+    var translucency = 0.0
 }
 
 struct Concept {
     let key: String
     let title: String
-    /// Background gradient, top then bottom.
-    let light: (RGB, RGB)
-    let dark: (RGB, RGB)
+    let light: Paint
+    let dark: Paint
     /// Front-most first.
     let layers: [Layer]
 }
 
-/// A · The letter P drawn as a branch that leaves the trunk and merges back, followed by a prime.
-let branchP: Concept = {
-    let (x, top, merge, bottom) = (302.0, 250.0, 534.0, 754.0)
-    let radius = (merge - top) / 2
-    let turn = 466.0
-    let trunk = line(width: 82) { $0.move(to: pt(x, top)); $0.addLine(to: pt(x, bottom)) }
-    let bowl = line(width: 82) {
-        $0.move(to: pt(x, top))
-        $0.addLine(to: pt(turn, top))
-        $0.addArc(center: pt(turn, top + radius), radius: radius, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
-        $0.addLine(to: pt(x, merge))
+func diagonal(_ from: UInt32, _ to: UInt32) -> Paint {
+    Paint(from: RGB(from), to: RGB(to), start: pt(0.25, 0.2), stop: pt(0.75, 0.8))
+}
+
+func vertical(_ from: UInt32, _ to: UInt32) -> Paint { Paint(from: RGB(from), to: RGB(to)) }
+
+/// A · One continuous ribbon: a trunk, and a branch that loops out into a P and flows back into it.
+let ribbon: Concept = {
+    let width = 132.0
+    let trunk = line(width: width) { $0.move(to: pt(342, 288)); $0.addLine(to: pt(342, 784)) }
+    let branch = line(width: width) {
+        $0.move(to: pt(342, 288))
+        $0.addLine(to: pt(520, 288))
+        $0.addCurve(to: pt(702, 440), control1: pt(630, 288), control2: pt(702, 350))
+        $0.addCurve(to: pt(520, 592), control1: pt(702, 530), control2: pt(630, 592))
+        $0.addCurve(to: pt(342, 724), control1: pt(420, 592), control2: pt(342, 640))
     }
     return Concept(
-        key: "branch-p", title: "A · Branch P",
-        light: (RGB(0x3D9BFF), RGB(0x0A55D6)), dark: (RGB(0x1D3A6B), RGB(0x0A1328)),
+        key: "ribbon", title: "A · Ribbon",
+        light: vertical(0x2B2E48, 0x0E0F1B), dark: vertical(0x181924, 0x050508),
         layers: [
-            Layer(name: "prime", path: prime(at: pt(734, 256)), color: RGB(0xFFC93C)),
-            Layer(name: "branch", path: punched([trunk, bowl], nodes: [pt(x, merge), pt(x, bottom)], radius: 82, hole: 34),
-                  color: RGB(0xFFFFFF)),
+            Layer(name: "branch", path: branch, light: diagonal(0xFF4FA3, 0x7B3FF2), translucency: 0.35),
+            Layer(name: "trunk", path: trunk,
+                  light: Paint(from: RGB(0x19D3FF), to: RGB(0x2457FF)), translucency: 0.1),
         ])
 }()
 
-/// B · Two branches flowing into one.
-let confluence: Concept = {
-    let main = line(width: 80) { $0.move(to: pt(366, 262)); $0.addLine(to: pt(366, 762)) }
-    let feature = line(width: 80) {
-        $0.move(to: pt(672, 762))
-        $0.addLine(to: pt(672, 672))
-        $0.addCurve(to: pt(366, 358), control1: pt(672, 492), control2: pt(366, 538))
-    }
-    let trunk = punched([main], nodes: [pt(366, 262), pt(366, 762)], radius: 90, hole: 38)
-    let branch = punched([feature], nodes: [pt(672, 762)], radius: 90, hole: 38).subtracting(disc(pt(366, 262), 104))
+/// B · A capsule and a ring of frosted glass, overlapping into a P.
+let glass: Concept = {
+    let stem = CGPath(roundedRect: CGRect(x: 262, y: 220, width: 176, height: 600), cornerWidth: 88, cornerHeight: 88, transform: nil)
+    let bowl = disc(pt(546, 430), 216).subtracting(disc(pt(546, 430), 78))
     return Concept(
-        key: "confluence", title: "B · Confluence",
-        light: (RGB(0x8B6CFF), RGB(0x3A2FB8)), dark: (RGB(0x332A66), RGB(0x120E2B)),
+        key: "glass", title: "B · Glass",
+        light: diagonal(0x6A5BFF, 0x1E7BFF), dark: diagonal(0x251F5C, 0x071A3D),
         layers: [
-            Layer(name: "prime", path: prime(at: pt(690, 308), scale: 1.2), color: RGB(0xFFC93C)),
-            Layer(name: "trunk", path: trunk, color: RGB(0xFFFFFF)),
-            Layer(name: "feature", path: branch.subtracting(trunk), color: RGB(0x6FF0C8)),
+            Layer(name: "bowl", path: bowl, light: vertical(0xFFFFFF, 0xD9E6FF), translucency: 0.55),
+            Layer(name: "stem", path: stem, light: vertical(0x8CF5E1, 0x35C8FF), translucency: 0.25),
         ])
 }()
 
-/// C · Three colourful branches converging on one reviewed commit.
-let converge: Concept = {
-    let target = pt(512, 330)
-    func branch(from x: Double) -> CGPath {
-        let path = line(width: 66) {
-            $0.move(to: pt(x, 756))
-            $0.addCurve(to: target, control1: pt(x, 540), control2: pt(512, 566))
-        }
-        return punched([path], nodes: [pt(x, 756)], radius: 74, hole: 30).subtracting(disc(target, 146))
-    }
-    let middle = branch(from: 512)
-    let head = punched([disc(target, 122)], nodes: [target], radius: 122, hole: 52)
+/// C · A bold geometric P assembled from three blocks, like commits stacking up.
+let blocks: Concept = {
+    let stem = CGPath(roundedRect: CGRect(x: 268, y: 228, width: 150, height: 330), cornerWidth: 48, cornerHeight: 48, transform: nil)
+    let foot = CGPath(roundedRect: CGRect(x: 268, y: 586, width: 150, height: 210), cornerWidth: 48, cornerHeight: 48, transform: nil)
+    let bowl = CGMutablePath()
+    bowl.move(to: pt(446, 228))
+    bowl.addLine(to: pt(591, 228))
+    bowl.addArc(center: pt(591, 393), radius: 165, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+    bowl.addLine(to: pt(446, 558))
+    bowl.closeSubpath()
     return Concept(
-        key: "converge", title: "C · Converge",
-        light: (RGB(0x3A3F52), RGB(0x151824)), dark: (RGB(0x23252F), RGB(0x08090D)),
+        key: "blocks", title: "C · Blocks",
+        light: vertical(0x24262F, 0x101116), dark: vertical(0x15161C, 0x050507),
         layers: [
-            Layer(name: "head", path: head, color: RGB(0xFFFFFF)),
-            Layer(name: "middle", path: middle, color: RGB(0x3E9BFF)),
-            Layer(name: "left", path: branch(from: 276).subtracting(middle), color: RGB(0x45D483)),
-            Layer(name: "right", path: branch(from: 748).subtracting(middle), color: RGB(0xFF7A66)),
+            Layer(name: "bowl", path: bowl, light: diagonal(0xFFB340, 0xFF4D6D)),
+            Layer(name: "stem", path: stem, light: vertical(0x7C8CFF, 0x4A55E8)),
+            Layer(name: "foot", path: foot, light: vertical(0x4BE3A4, 0x16B8A6)),
         ])
 }()
 
-let concepts = [branchP, confluence, converge]
+let concepts = [ribbon, glass, blocks]
 
 // MARK: - SVG
 
@@ -223,25 +212,23 @@ func writeIcon(_ concept: Concept, to folder: String) throws {
     try? files.removeItem(atPath: folder)
     let canvas = CGRect(x: 0, y: 0, width: 1024, height: 1024)
     for layer in concept.layers {
-        try write(svg(layer.path, color: layer.color.hex, viewBox: canvas, size: canvas.size),
+        try write(svg(layer.path, color: "#FFFFFF", viewBox: canvas, size: canvas.size),
                   to: "\(folder)/Assets/\(layer.name).svg")
     }
-    func gradient(_ colors: (RGB, RGB)) -> [String: Any] {
-        ["linear-gradient": [colors.0.icon, colors.1.icon],
-         "orientation": ["start": ["x": 0.5, "y": 0], "stop": ["x": 0.5, "y": 1]]]
+    func specializations(_ light: Paint, _ dark: Paint) -> [[String: Any]] {
+        [["value": light.json], ["appearance": "dark", "value": dark.json]]
     }
     // One glass group per layer so each casts its own shadow.
     let groups: [[String: Any]] = concept.layers.map { layer in
-        ["layers": [["image-name": "\(layer.name).svg", "name": layer.name, "glass": true]],
-         "shadow": ["kind": "neutral", "opacity": 0.5],
+        ["layers": [["image-name": "\(layer.name).svg", "name": layer.name, "glass": true,
+                     "fill-specializations": specializations(layer.light, layer.dark ?? layer.light)]],
+         "shadow": ["kind": "layer-color", "opacity": 0.5],
          "specular": true,
-         "translucency": ["enabled": false, "value": 0.5]]
+         "blur-material": 0.5,
+         "translucency": ["enabled": layer.translucency > 0, "value": layer.translucency]]
     }
     try writeJSON([
-        "fill-specializations": [
-            ["value": gradient(concept.light)],
-            ["appearance": "dark", "value": gradient(concept.dark)],
-        ],
+        "fill-specializations": specializations(concept.light, concept.dark),
         "groups": groups,
         "supported-platforms": ["squares": ["macOS"]],
     ] as [String: Any], to: "\(folder)/icon.json")
@@ -319,22 +306,22 @@ func comparisonSheet(chosen: Concept) throws -> CGImage {
 
 // MARK: - Menu bar glyph
 
-/// Concept A reduced to a one-colour, 18 pt template: heavier strokes, solid commits.
+/// The ribbon reduced to a one-colour, 18 pt template.
 let menuBarGlyph: CGPath = {
-    let trunk = line(width: 2) { $0.move(to: pt(4.5, 3.5)); $0.addLine(to: pt(4.5, 14.5)) }
-    let bowl = line(width: 2) {
-        $0.move(to: pt(4.5, 3.5))
-        $0.addLine(to: pt(7.75, 3.5))
-        $0.addArc(center: pt(7.75, 6.75), radius: 3.25, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
-        $0.addLine(to: pt(4.5, 10))
+    let trunk = line(width: 2.4) { $0.move(to: pt(5, 3.4)); $0.addLine(to: pt(5, 15.1)) }
+    let branch = line(width: 2.4) {
+        $0.move(to: pt(5, 3.4))
+        $0.addLine(to: pt(9.2, 3.4))
+        $0.addCurve(to: pt(13.6, 6.8), control1: pt(11.8, 3.4), control2: pt(13.6, 4.8))
+        $0.addCurve(to: pt(9.2, 10.2), control1: pt(13.6, 8.8), control2: pt(11.8, 10.2))
+        $0.addCurve(to: pt(5, 14.4), control1: pt(6.4, 10.2), control2: pt(5, 11.8))
     }
-    let tick = prime(at: pt(15, 4.5), scale: 0.032)
-    return union([trunk, bowl, disc(pt(4.5, 10), 1.9), disc(pt(4.5, 14.5), 2.2), tick])
+    return union([trunk, branch])
 }()
 
 // MARK: - Main
 
-let requested = CommandLine.arguments.dropFirst().first ?? branchP.key
+let requested = CommandLine.arguments.dropFirst().first ?? ribbon.key
 guard let chosen = concepts.first(where: { $0.key == requested }) else {
     print("Unknown concept '\(requested)'. Choose one of: \(concepts.map(\.key).joined(separator: ", "))")
     exit(1)

@@ -33,6 +33,26 @@ open PRime.xcodeproj
 
 Then press ⌘R.
 
+## Install
+
+Build a disk image, open it and drag PRime onto Applications:
+
+```bash
+scripts/build-dmg.sh
+```
+
+The image is written to `dist/PRime-<version>.dmg`. The app is signed to run locally and is not notarized, so macOS will block a copy downloaded on another Mac until you allow it in System Settings → Privacy & Security. After installing a new build, macOS may ask once to let PRime use its saved Keychain token.
+
+## Versioning
+
+PRime uses [semantic versioning](https://semver.org). The version is `MARKETING_VERSION` in the Xcode project, the build number of a packaged app is the commit count, and both are shown in Settings. Changes are listed in the [changelog](CHANGELOG.md).
+
+```bash
+scripts/version.sh bump patch
+```
+
+Use `minor` or `major` for bigger releases, fill in the new changelog entry, commit, and tag that commit on `main` as `v<version>`.
+
 ## Connecting your account
 
 PRime uses a [classic personal access token](https://github.com/settings/tokens/new?scopes=repo,read:org,project&description=PRime) with these scopes:
@@ -57,6 +77,8 @@ Debug builds can show sample data without a token: add `--demo` to the scheme's 
 | `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications |
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
+| `Design` | Script that draws the app icon |
+| `scripts` | Versioning and disk image build |
 
 ## License
 

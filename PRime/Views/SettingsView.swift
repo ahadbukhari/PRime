@@ -97,8 +97,20 @@ struct SettingsView: View {
                 }
                 Toggle("Notify me about new pull requests", isOn: $store.notificationsEnabled)
             }
+
+            Section("About") {
+                LabeledContent("Version", value: Bundle.main.versionDescription)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 500)
+        .frame(width: 500, height: 580)
+    }
+}
+
+private extension Bundle {
+    var versionDescription: String {
+        let version = infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (build \(build))"
     }
 }

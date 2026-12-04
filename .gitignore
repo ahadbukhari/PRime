@@ -3,4 +3,5 @@ xcuserdata/
 *.xcuserstate
 build/
 DerivedData/
+dist/
 .env
