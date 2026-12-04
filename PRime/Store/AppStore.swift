@@ -54,7 +54,13 @@ final class AppStore {
             path = []
             selected = nil
             search = ""
+            prState = .open
         }
+    }
+    /// Open, merged or closed; every pull request list starts with the open ones.
+    var prState = PRState.open {
+        // The detail pane should not keep showing something the new list leaves out.
+        didSet { if prState != oldValue { selected = nil } }
     }
     /// The row highlighted in the list column.
     var selected: Route? {
@@ -77,6 +83,7 @@ final class AppStore {
     private(set) var runs: [WorkflowRun] = []
     private(set) var runsError: String?
     var inbox = NotificationInbox()
+    var history: [HistoryKey: PRHistory] = [:]
 
     // Status
     private(set) var isSignedIn = false
@@ -99,6 +106,7 @@ final class AppStore {
     let service = GitHubService()
     private(set) var isDemo = false
     private var pollingTask: Task<Void, Never>?
+    private var activityTask: Task<Void, Never>?
     private var knownPRs: Set<String>?
     /// When each pull request ("owner/name #1") was last announced, so two alerts never say the same thing.
     private var announcements: [String: Date] = [:]
@@ -135,7 +143,9 @@ final class AppStore {
 
     /// Validates the token against GitHub before storing it. Returns an error message on failure.
     func connect(token: String) async -> String? {
-        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Tokens have no fixed length (GitHub App installation tokens run to hundreds of characters),
+        // and a long one copied from a terminal can arrive wrapped over several lines.
+        let token = String(token.filter { !$0.isWhitespace })
         guard !token.isEmpty else { return "Paste a token first." }
         isConnecting = true
         defer { isConnecting = false }
@@ -165,6 +175,8 @@ final class AppStore {
     private func reset() {
         generation += 1
         pollingTask?.cancel()
+        activityTask?.cancel()
+        activityTask = nil
         isSignedIn = false
         isDemo = false
         viewer = nil
@@ -181,6 +193,7 @@ final class AppStore {
         knownPRs = nil
         announcements = [:]
         inbox = NotificationInbox()
+        history = [:]
         isLoading = false
         selection = .overview
         selected = nil
@@ -191,6 +204,7 @@ final class AppStore {
     // MARK: - Refresh
 
     private func startPolling() {
+        if activityTask == nil { activityTask = Task { await watchActivity() } }
         pollingTask?.cancel()
         pollingTask = Task {
             var tick = 0

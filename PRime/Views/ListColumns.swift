@@ -92,6 +92,8 @@ struct ColumnHeader<Controls: View>: View {
 struct ItemListColumn: View {
     let items: [WorkItem]
     let title: String
+    /// Set for pull request lists, which can also show merged and closed ones.
+    var filter: PRFilter?
     let store: AppStore
     @State private var sort = Sort.updated
     @AppStorage("groupByRepo") private var grouped = true
@@ -102,8 +104,34 @@ struct ItemListColumn: View {
         case title = "Title"
     }
 
+    /// Nil while the list shows open items, which are refreshed with everything else.
+    private var historyKey: HistoryKey? {
+        guard let filter, store.prState != .open else { return nil }
+        return HistoryKey(filter: filter, state: store.prState)
+    }
+
+    private var past: PRHistory? { historyKey.flatMap { store.history[$0] } }
+
+    private var source: [WorkItem] { historyKey == nil ? items : past?.items ?? [] }
+
+    private var isLoading: Bool {
+        guard historyKey != nil else { return store.isLoading && items.isEmpty }
+        return past.map { !$0.isLoaded && $0.error == nil } ?? true
+    }
+
+    private var emptyTitle: String {
+        if !store.search.isEmpty { return "No matches" }
+        if past?.error != nil { return "Couldn't load" }
+        return switch historyKey?.state {
+        case .merged: "No merged pull requests"
+        case .closed: "No closed pull requests"
+        case .all: "No pull requests"
+        case .open, nil: "All caught up"
+        }
+    }
+
     private var visible: [WorkItem] {
-        let matches = items.filter { $0.matches(store.search) }
+        let matches = source.filter { $0.matches(store.search) }
         return switch sort {
         case .updated: matches.sorted { $0.updatedAt > $1.updatedAt }
         case .repository: matches.sorted { ($0.repo, $0.number) < ($1.repo, $1.number) }
@@ -146,6 +174,7 @@ struct ItemListColumn: View {
                 .menuIndicator(.hidden)
                 .help("Sort")
             }
+            if filter != nil { stateBar }
             ScrollView {
                 LazyVStack(spacing: 2) {
                     if grouped {
@@ -153,23 +182,83 @@ struct ItemListColumn: View {
                     } else {
                         ForEach(visible) { row($0) }
                     }
+                    if let key = historyKey { historyFooter(key) }
                 }
                 .padding(8)
             }
             .overlay {
                 if visible.isEmpty {
-                    if store.isLoading && items.isEmpty {
+                    if isLoading {
                         ProgressView()
                     } else {
-                        EmptyState(title: store.search.isEmpty ? "All caught up" : "No matches", symbol: "checkmark")
+                        // Searching covers what is loaded, so older pages stay reachable.
+                        VStack(spacing: 8) {
+                            EmptyState(title: emptyTitle, symbol: past?.error == nil ? "checkmark" : "exclamationmark.triangle",
+                                       message: past?.error ?? "")
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let key = historyKey, store.canLoadOlder(key) { olderButton(key) }
+                        }
                     }
                 }
             }
         }
         // Pin the first item once, so background refreshes never swap what is being read.
-        .task(id: firstShown?.id) {
+        .task(id: SelectionTrigger(state: store.prState, first: firstShown?.id)) {
             if store.selected == nil, let first = firstShown { store.selected = .item(first) }
         }
+        // Reloads with each refresh, so a pull request merged just now shows up.
+        .task(id: HistoryTrigger(key: historyKey, updated: store.lastUpdated)) {
+            if let key = historyKey { await store.loadHistory(key) }
+        }
+    }
+
+    private struct SelectionTrigger: Equatable {
+        let state: PRState
+        let first: String?
+    }
+
+    private struct HistoryTrigger: Equatable {
+        let key: HistoryKey?
+        let updated: Date?
+    }
+
+    private var stateBar: some View {
+        @Bindable var store = store
+        return VStack(spacing: 0) {
+            Picker("State", selection: $store.prState) {
+                ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func historyFooter(_ key: HistoryKey) -> some View {
+        if !visible.isEmpty {
+            if let error = past?.error {
+                Text(error).font(.callout).foregroundStyle(.red).padding(10)
+            }
+            if store.canLoadOlder(key) { olderButton(key) }
+        }
+    }
+
+    private func olderButton(_ key: HistoryKey) -> some View {
+        Button {
+            Task { await store.loadOlder(key) }
+        } label: {
+            if store.history[key]?.isLoading == true {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("Load older")
+            }
+        }
+        .buttonStyle(ActionStyle())
+        .disabled(store.history[key]?.isLoading == true)
+        .padding(.vertical, 8)
     }
 
     private func isSelected(_ item: WorkItem) -> Bool {

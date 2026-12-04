@@ -13,6 +13,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
 - **Review in the app**: description, conversation and diffs; comment, approve, request changes, close and reopen
+- **Open, merged and closed**: switch any pull request list to older ones and load further back
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
 - **Repositories** with README, open pull requests, issues and workflow runs; create issues
@@ -20,6 +21,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses
 - Menu bar item and notifications for new pull requests
+- Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**
 - Follows the macOS light or dark theme, or pick one in Settings
 
@@ -80,7 +82,7 @@ PRime uses a [classic personal access token](https://github.com/settings/tokens/
 | `read:org` | Organization repositories and projects |
 | `project` | Projects boards |
 
-The token is stored in your macOS Keychain and is only sent to `api.github.com`.
+The token is stored in your macOS Keychain and is only sent to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are stored and sent unchanged.
 
 ## Demo mode
 

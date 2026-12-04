@@ -53,6 +53,27 @@ enum DemoData {
         .involved: samplePRs
     ]
 
+    private static let pastPRs: [WorkItem] = [
+        past(pr(128, "Cache avatars between launches", "octocat/pulse", ci: .success, review: .approved, hours: 50), .merged),
+        past(pr(302, "Update dependencies", "acme/website", ci: .success, review: .approved, hours: 140), .merged),
+        past(pr(74, "Try a web view for diffs", "octocat/pulse", ci: .failure, review: .none, hours: 300), .closed)
+    ]
+
+    private static func past(_ item: WorkItem, _ state: ItemState) -> WorkItem {
+        var item = item
+        item.state = state
+        return item
+    }
+
+    static func history(_ key: HistoryKey) -> [WorkItem] {
+        switch key.state {
+        case .open: pullRequests[key.filter] ?? []
+        case .merged: pastPRs.filter { $0.state == .merged }
+        case .closed: pastPRs.filter { $0.state == .closed }
+        case .all: ((pullRequests[key.filter] ?? []) + pastPRs).sorted { $0.updatedAt > $1.updatedAt }
+        }
+    }
+
     static let issues = [
         issue(54, "Menu bar icon is blurry on external display", "octocat/pulse", label: "bug", color: "d73a4a"),
         issue(61, "Support multiple accounts", "octocat/pulse", label: "enhancement", color: "a2eeef"),

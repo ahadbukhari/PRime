@@ -122,13 +122,40 @@ nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable {
     }
 
     func searchQuery(login: String) -> String {
-        let base = "is:pr is:open archived:false sort:updated-desc "
-        return switch self {
-        case .reviewRequested: base + "review-requested:@me"
-        case .created: base + "author:@me"
-        case .assigned: base + "assignee:@me"
-        case .myRepos: base + "user:\(login)"
-        case .involved: base + "involves:@me"
+        searchQueries(login: login, state: .open)[0]
+    }
+
+    /// One search per query; their results are combined.
+    func searchQueries(login: String, state: PRState) -> [String] {
+        let base = "is:pr \(state.qualifier) sort:updated-desc "
+        let people: [String] = switch self {
+        // GitHub drops the request once you review, so past pull requests need both searches.
+        case .reviewRequested where state != .open: ["review-requested:@me", "reviewed-by:@me -author:@me"]
+        case .reviewRequested: ["review-requested:@me"]
+        case .created: ["author:@me"]
+        case .assigned: ["assignee:@me"]
+        case .myRepos: ["user:\(login)"]
+        case .involved: ["involves:@me"]
+        }
+        return people.map { base + $0 }
+    }
+}
+
+/// Which pull requests a list shows.
+nonisolated enum PRState: String, CaseIterable, Identifiable, Sendable {
+    case open = "Open"
+    case merged = "Merged"
+    case closed = "Closed"
+    case all = "All"
+
+    var id: String { rawValue }
+
+    var qualifier: String {
+        switch self {
+        case .open: "is:open archived:false"
+        case .merged: "is:merged"
+        case .closed: "is:closed is:unmerged"
+        case .all: ""
         }
     }
 }
