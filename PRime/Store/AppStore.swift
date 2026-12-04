@@ -33,6 +33,7 @@ enum RepoTab: String, CaseIterable {
     case pullRequests = "Pull Requests"
     case issues = "Issues"
     case actions = "Actions"
+    case releases = "Releases"
     case readme = "README"
 }
 

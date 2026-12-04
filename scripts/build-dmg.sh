@@ -27,8 +27,14 @@ ditto "$app" "$work/image/PRime.app"
 ln -s /Applications "$work/image/Applications"
 
 dmg="dist/PRime-$version.dmg"
-hdiutil create -volname "PRime $version" -srcfolder "$work/image" -fs HFS+ -format UDZO -ov -quiet "$dmg"
-hdiutil verify -quiet "$dmg"
+# On CI runners hdiutil can fail while another process still holds the volume, so try a few times.
+for attempt in 1 2 3 4 5; do
+    hdiutil create -volname "PRime $version" -srcfolder "$work/image" -fs HFS+ -format UDZO -ov "$dmg" && break
+    [[ $attempt != 5 ]] || { echo "Could not create the disk image after $attempt attempts." >&2; exit 1; }
+    echo "Disk image attempt $attempt failed; retrying…" >&2
+    sleep $((attempt * 5))
+done
+hdiutil verify -quiet "$dmg" || { echo "The disk image did not pass verification." >&2; exit 1; }
 
 echo "Created $dmg"
 echo "Open it and drag PRime onto Applications."
