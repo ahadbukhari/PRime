@@ -6,7 +6,6 @@ enum Theme {
     static let surface = Color(nsColor: .textBackgroundColor)
     static let canvas = Color(light: "F6F6F8", dark: "1B1B1D")
     static let line = Color.primary.opacity(0.09)
-    static let topBarHeight: CGFloat = 56
 }
 
 extension Color {
@@ -144,42 +143,6 @@ struct Field<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
-    }
-}
-
-struct SearchField: View {
-    let prompt: String
-    @Binding var text: String
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-            if !text.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") { text = "" }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .font(.system(size: 14))
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(Theme.canvas, in: .rect(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Theme.blue : Theme.line))
-        // Don't start with the cursor in the search box.
-        .task {
-            try? await Task.sleep(for: .milliseconds(100))
-            focused = false
-        }
-        .background {
-            Button("Find") { focused = true }
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-        }
     }
 }
 

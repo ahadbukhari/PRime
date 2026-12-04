@@ -339,12 +339,6 @@ struct DetailBar<Context: View, Actions: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if !store.path.isEmpty {
-                    Button("Back", systemImage: "chevron.left") { _ = store.path.popLast() }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut("[", modifiers: .command)
-                    Divider().frame(height: 16)
-                }
                 context
                 Spacer(minLength: 8)
                 actions
