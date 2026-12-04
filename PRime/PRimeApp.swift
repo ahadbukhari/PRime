@@ -39,10 +39,7 @@ struct PRimeApp: App {
             MenuBarView(store: store)
                 .tint(Theme.blue)
         } label: {
-            Image(systemName: "arrow.triangle.pull")
-            if store.reviewRequestCount > 0 {
-                Text("\(store.reviewRequestCount)")
-            }
+            MenuBarLabel(store: store)
         }
         .menuBarExtraStyle(.window)
     }
