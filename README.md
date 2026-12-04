@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png">
+    <img src="docs/icon.png" alt="PRime app icon" width="128" height="128">
+  </picture>
+</p>
+
 # PRime
 
 A lightweight, native macOS app for your GitHub work: repositories, pull requests, issues, Projects boards and Actions workflows in one window. Written in SwiftUI with no third-party dependencies.
