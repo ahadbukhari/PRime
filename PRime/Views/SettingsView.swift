@@ -95,7 +95,7 @@ struct SettingsView: View {
                     Text("5 minutes").tag(300)
                     Text("15 minutes").tag(900)
                 }
-                Toggle("Notify me about new pull requests", isOn: $store.notificationsEnabled)
+                Toggle("Notify me about new pull requests, mentions and review requests", isOn: $store.notificationsEnabled)
             }
 
             Section("About") {

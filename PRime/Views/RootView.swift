@@ -43,6 +43,7 @@ struct RootView: View {
     private var title: String {
         switch store.selection {
         case .overview: "Overview"
+        case .notifications: "Inbox"
         case .pullRequests(let filter): filter.rawValue
         case .issues: "Issues"
         case .workflows: "Workflows"
@@ -55,6 +56,7 @@ struct RootView: View {
     private var searchPrompt: String {
         switch store.selection {
         case .overview: "Search in Overview"
+        case .notifications: "Search notifications"
         case .pullRequests(let filter): "Search in \(filter.rawValue)"
         case .issues: "Search issues"
         case .workflows: "Search workflow runs"
@@ -103,6 +105,8 @@ struct RootView: View {
                 ItemListColumn(items: store.pullRequests[filter] ?? [], title: filter.rawValue, store: store)
                     .id(filter)
             }
+        case .notifications:
+            split { NotificationListColumn(store: store) }
         case .issues:
             split { ItemListColumn(items: store.issues, title: "Issues", store: store) }
         case .workflows:
@@ -153,6 +157,8 @@ struct RootView: View {
         case .item(let item): ItemDetailView(item: item, store: store).id(item.id)
         case .repo(let repo): RepoDetailView(repo: repo, store: store).id(repo.id)
         case .run(let run): RunDetailView(run: run, store: store).id(run.id)
+        case .notification(let notification):
+            NotificationDetailView(notification: notification, store: store).id(notification.id)
         }
     }
 
@@ -186,6 +192,7 @@ struct SidebarView: View {
         List(selection: selection) {
             Section {
                 row("Overview", "square.grid.2x2.fill", .overview)
+                row("Inbox", "tray.fill", .notifications, count: store.unreadNotificationCount)
                 row("Issues", "smallcircle.filled.circle.fill", .issues, count: store.issues.count)
                 row("Repositories", "folder.fill", .repositories, count: store.repos.count)
                 row("Workflows", "play.circle.fill", .workflows,

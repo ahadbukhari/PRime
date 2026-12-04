@@ -99,6 +99,30 @@ enum DemoData {
         run(41, "Nightly checks", "acme/tools", "Nightly", status: "completed", conclusion: "cancelled", hours: 50)
     ]
 
+    private static func notification(_ id: Int, _ type: String, _ title: String, _ repo: String,
+                                     reason: String, path: String?, hours: Double, unread: Bool = true) -> InboxNotification {
+        InboxNotification(id: "\(id)", unread: unread, reason: reason, updatedAt: ago(hours), title: title,
+                          subjectType: type,
+                          subjectURL: path.map { URL(string: "https://api.github.com/repos/\(repo)/\($0)")! },
+                          repo: repo)
+    }
+
+    static let notifications = [
+        notification(1001, "PullRequest", samplePRs[0].title, "octocat/pulse", reason: "review_requested", path: "pulls/142", hours: 0.5),
+        notification(1002, "Issue", issues[0].title, "octocat/pulse", reason: "mention", path: "issues/54", hours: 2),
+        notification(1003, "CheckSuite", "CI workflow run failed for main branch", "octocat/pulse", reason: "ci_activity", path: nil, hours: 5),
+        notification(1004, "PullRequest", samplePRs[2].title, "acme/website", reason: "team_mention", path: "pulls/311", hours: 26),
+        notification(1005, "Issue", issues[2].title, "acme/website", reason: "assign", path: "issues/9", hours: 30, unread: false),
+        notification(1006, "Release", "v2.0.0", "acme/tools", reason: "subscribed", path: "releases/1", hours: 49),
+        notification(1007, "PullRequest", samplePRs[1].title, "octocat/pulse", reason: "comment", path: "pulls/87", hours: 70, unread: false),
+        notification(1008, "Discussion", "Which diff renderer should we use?", "acme/tools", reason: "mention", path: nil, hours: 96, unread: false)
+    ]
+
+    /// The sample pull request or issue a sample notification points at.
+    static func subject(of notification: InboxNotification) -> WorkItem? {
+        (samplePRs + issues).first { $0.repo == notification.repo && $0.number == notification.number }
+    }
+
     static func jobs(for run: WorkflowRun) -> [WorkflowJob] {
         let outcome = run.conclusion
         return [
