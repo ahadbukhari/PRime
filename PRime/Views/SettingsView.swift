@@ -70,7 +70,7 @@ struct ConnectView: View {
 
 struct SettingsView: View {
     @Bindable var store: AppStore
-    @AppStorage("appearance") private var appearance = Appearance.light
+    @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some View {
         Form {

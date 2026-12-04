@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum Appearance: String, CaseIterable {
+    case system = "Match System"
     case light = "Light"
     case dark = "Dark"
-    case system = "Match System"
 
     var nsAppearance: NSAppearance? {
         switch self {
@@ -17,7 +17,7 @@ enum Appearance: String, CaseIterable {
 @main
 struct PRimeApp: App {
     @State private var store = AppStore()
-    @AppStorage("appearance") private var appearance = Appearance.light
+    @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some Scene {
         Window("PRime", id: "main") {

@@ -3,8 +3,9 @@ import SwiftUI
 enum Theme {
     static let blue = Color(hex: "0A6CE8")
     static let fieldLabel = Color(light: "4B3FD1", dark: "A79BFF")
-    static let surface = Color(nsColor: .textBackgroundColor)
-    static let canvas = Color(light: "F6F6F8", dark: "1B1B1D")
+    /// Cards and panes sit one step above the canvas in both themes.
+    static let surface = Color(light: "FFFFFF", dark: "232326")
+    static let canvas = Color(light: "F6F6F8", dark: "19191B")
     static let line = Color.primary.opacity(0.09)
 }
 
@@ -178,11 +179,17 @@ struct ActionStyle: ButtonStyle {
         let color: Color
         let prominent: Bool
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorScheme) private var colorScheme
+
+        /// Tinted buttons need a lighter label to stay legible on dark backgrounds.
+        private var tintedLabel: Color {
+            colorScheme == .dark ? color.mix(with: .white, by: 0.4) : color
+        }
 
         var body: some View {
             configuration.label
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(!isEnabled ? Color.secondary : prominent ? .white : color)
+                .foregroundStyle(!isEnabled ? Color.secondary : prominent ? .white : tintedLabel)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
                 .background(!isEnabled ? Color.primary.opacity(0.05) : prominent ? color : color.opacity(0.13),
