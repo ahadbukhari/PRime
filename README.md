@@ -50,3 +50,7 @@ Debug builds can show sample data without a token: add `--demo` to the scheme's 
 | `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications |
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
+
+## License
+
+[MIT](LICENSE)
