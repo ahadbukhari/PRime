@@ -72,6 +72,7 @@ extension AppStore {
     func reveal(_ item: WorkItem, in filter: PRFilter) {
         selection = .pullRequests(filter)
         search = ""
+        prState = .open
         collapsedRepos.remove(item.repo)
         selected = .item(item)
         path = []

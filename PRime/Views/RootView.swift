@@ -102,7 +102,7 @@ struct RootView: View {
         switch store.selection {
         case .pullRequests(let filter):
             split {
-                ItemListColumn(items: store.pullRequests[filter] ?? [], title: filter.rawValue, store: store)
+                ItemListColumn(items: store.pullRequests[filter] ?? [], title: filter.rawValue, filter: filter, store: store)
                     .id(filter)
             }
         case .notifications:
@@ -212,7 +212,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { account }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
     private func row(_ title: String, _ symbol: String, _ target: SidebarSelection, count: Int = 0) -> some View {
@@ -223,6 +223,24 @@ struct SidebarView: View {
         }
         .badge(count)
         .tag(target)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            account
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     private var account: some View {
@@ -251,7 +269,5 @@ struct SidebarView: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 }

@@ -212,8 +212,11 @@ nonisolated enum Query {
     static let viewer = "query { viewer { login name avatarUrl } }"
 
     static let search = """
-    query($q: String!) {
-      search(query: $q, type: ISSUE, first: 50) { nodes { \(itemFields) } }
+    query($q: String!, $after: String) {
+      search(query: $q, type: ISSUE, first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { \(itemFields) }
+      }
     }
     """
 

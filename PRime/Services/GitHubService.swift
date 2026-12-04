@@ -68,9 +68,17 @@ actor GitHubService {
     }
 
     func search(_ query: String) async throws -> [WorkItem] {
+        try await searchPage(query).items
+    }
+
+    /// Up to 50 results; `next` is the cursor of the following page, if there is one.
+    func searchPage(_ query: String, after cursor: String? = nil) async throws -> (items: [WorkItem], next: String?) {
         nonisolated struct Response: Decodable { let search: Nodes<ItemDTO> }
-        return try await graphQL(Query.search, ["q": query], as: Response.self)
-            .search.items.compactMap(\.model)
+        var variables = ["q": query]
+        if let cursor { variables["after"] = cursor }
+        let found = try await graphQL(Query.search, variables, as: Response.self).search
+        let next = found.pageInfo.flatMap { $0.hasNextPage ? $0.endCursor : nil }
+        return (found.items.compactMap(\.model), next)
     }
 
     func repositories() async throws -> [Repo] {
