@@ -12,11 +12,19 @@ trap 'rm -rf "$work"' EXIT
 echo "Building PRime $version (build $build)…"
 xcodebuild -project PRime.xcodeproj -scheme PRime -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/derived" \
-    CURRENT_PROJECT_VERSION="$build" CODE_SIGN_IDENTITY=- CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+    CURRENT_PROJECT_VERSION="$build" CODE_SIGN_IDENTITY=- \
     -quiet build
 
 app="$work/derived/Build/Products/Release/PRime.app"
+
+# Xcode lets a debugger attach to locally signed builds. Re-sign without that, keeping the sandbox.
+entitlements="$work/entitlements.plist"
+codesign -d --entitlements - --xml "$app" > "$entitlements" 2>/dev/null
+/usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$entitlements"
+codesign --force --sign - --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"
+codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q com.apple.security.app-sandbox \
+    || { echo "The packaged app lost its sandbox; not creating an image." >&2; exit 1; }
 
 mkdir -p "$work/image" dist
 ditto "$app" "$work/image/PRime.app"
