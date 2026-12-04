@@ -1,30 +1,31 @@
 import CryptoKit
 import Foundation
 
-/// A version and build number, written as the release tag `v1.2.3-45`.
+/// A version, written as the release tag `v1.2.3`, optionally with a build number: `v1.2.3-45`.
 nonisolated struct AppVersion: Sendable, Equatable, Comparable, CustomStringConvertible {
     let number: String
-    let build: Int
+    let build: Int?
 
-    init(number: String, build: Int) {
+    init(number: String, build: Int?) {
         self.number = number
         self.build = build
     }
 
     init?(tag: String) {
-        guard let match = tag.wholeMatch(of: /v(\d+\.\d+\.\d+)-(\d+)/), let build = Int(match.2) else { return nil }
-        self.init(number: String(match.1), build: build)
+        guard let match = tag.wholeMatch(of: /v(\d+\.\d+\.\d+)(?:-(\d+))?/) else { return nil }
+        self.init(number: String(match.1), build: match.2.flatMap { Int($0) })
     }
 
     static func < (lhs: Self, rhs: Self) -> Bool {
         switch lhs.number.compare(rhs.number, options: .numeric) {
         case .orderedAscending: true
         case .orderedDescending: false
-        case .orderedSame: lhs.build < rhs.build
+        // Builds only break a tie when both sides name one.
+        case .orderedSame: if let left = lhs.build, let right = rhs.build { left < right } else { false }
         }
     }
 
-    var description: String { "\(number) (build \(build))" }
+    var description: String { build.map { "\(number) (build \($0))" } ?? number }
 }
 
 /// A build published on the project's GitHub releases page.
@@ -55,13 +56,14 @@ nonisolated enum Updates {
         let assets: [Asset]
     }
 
-    static func parse(_ data: Data) throws -> Release {
+    /// `nil` while the release has no disk image yet, because it is still being built.
+    static func parse(_ data: Data) throws -> Release? {
         let payload = try JSONDecoder().decode(Payload.self, from: data)
         guard let version = AppVersion(tag: payload.tag_name) else {
             throw UpdateError("The latest release has an unexpected tag, \(payload.tag_name).")
         }
         guard let image = payload.assets.first(where: { $0.name.hasSuffix(".dmg") }) else {
-            throw UpdateError("The latest release has no disk image.")
+            return nil
         }
         guard let digest = image.digest, digest.hasPrefix("sha256:") else {
             throw UpdateError("GitHub gave no checksum for the download, so it cannot be verified.")
@@ -70,7 +72,7 @@ nonisolated enum Updates {
                        sha256: String(digest.dropFirst("sha256:".count)), page: payload.html_url)
     }
 
-    /// `nil` when nothing has been published yet.
+    /// `nil` when there is nothing to download yet.
     @concurrent static func latestRelease() async throws -> Release? {
         var request = URLRequest(url: latestReleaseURL, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -121,7 +123,8 @@ nonisolated enum Updates {
         let info = NSDictionary(contentsOf: staged.appending(path: "Contents/Info.plist"))
         guard info?["CFBundleIdentifier"] as? String == bundleID,
               info?["CFBundleShortVersionString"] as? String == release.version.number,
-              (info?["CFBundleVersion"] as? String).flatMap({ Int($0) }) == release.version.build else {
+              release.version.build == nil
+                || (info?["CFBundleVersion"] as? String).flatMap({ Int($0) }) == release.version.build else {
             throw UpdateError("The downloaded app is not the release it claims to be.")
         }
 
