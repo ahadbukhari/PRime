@@ -27,7 +27,7 @@ struct PRimeApp: App {
                 .task { await store.start() }
                 .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .defaultSize(width: 1280, height: 800)
 
         Settings {

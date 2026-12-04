@@ -4,23 +4,29 @@ struct RootView: View {
     @Bindable var store: AppStore
     @State private var showNewIssue = false
     @AppStorage("listWidth") private var listWidth = 390.0
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         if store.isSignedIn {
-            HStack(spacing: 0) {
+            NavigationSplitView {
                 SidebarView(store: store)
-                    .frame(width: 250)
-                Rectangle().fill(Theme.line).frame(width: 1)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+            } detail: {
                 VStack(spacing: 0) {
-                    topBar
-                    Rectangle().fill(Theme.line).frame(height: 1)
-                    page
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    page.frame(maxWidth: .infinity, maxHeight: .infinity)
                     errorBar
                 }
                 .background(Theme.surface)
+                .navigationTitle(title)
+                .toolbar { toolbar }
+                .searchable(text: $store.search, placement: .toolbar, prompt: searchPrompt)
+                .searchFocused($searchFocused)
+                .background {
+                    Button("Find") { searchFocused = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .opacity(0)
+                }
             }
-            .ignoresSafeArea()
             .sheet(isPresented: $showNewIssue) {
                 NewIssueSheet(initial: currentRepo, store: store)
             }
@@ -32,6 +38,18 @@ struct RootView: View {
     private var currentRepo: Repo? {
         if case .repo(let repo) = store.path.last ?? store.selected { return repo }
         return nil
+    }
+
+    private var title: String {
+        switch store.selection {
+        case .overview: "Overview"
+        case .pullRequests(let filter): filter.rawValue
+        case .issues: "Issues"
+        case .workflows: "Workflows"
+        case .repositories: "Repositories"
+        case .projects: "Projects"
+        case .project(let project): project.title
+        }
     }
 
     private var searchPrompt: String {
@@ -46,47 +64,35 @@ struct RootView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            SearchField(prompt: searchPrompt, text: $store.search)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-
-            Button {
-                showNewIssue = true
-            } label: {
-                Label("New Issue", systemImage: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
-                    .background(Theme.blue.gradient, in: .rect(cornerRadius: 8))
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if !store.path.isEmpty {
+            ToolbarItem(placement: .navigation) {
+                Button("Back", systemImage: "chevron.left") { _ = store.path.popLast() }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("Back (⌘[)")
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("n", modifiers: .command)
-            .disabled(store.repos.isEmpty)
-
+        }
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 Task { await store.refresh() }
             } label: {
-                Group {
-                    if store.isLoading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .medium))
-                    }
+                if store.isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
-                .frame(width: 34, height: 34)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
             .keyboardShortcut("r", modifiers: .command)
             .disabled(store.isLoading)
             .help("Refresh (⌘R)")
         }
-        .padding(.horizontal, 14)
-        .frame(height: Theme.topBarHeight)
-        .background(WindowDragArea())
+        ToolbarItem(placement: .primaryAction) {
+            Button("New Issue", systemImage: "square.and.pencil") { showNewIssue = true }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(store.repos.isEmpty)
+                .help("New Issue (⌘N)")
+        }
     }
 
     @ViewBuilder
@@ -165,157 +171,80 @@ struct RootView: View {
     }
 }
 
-/// Lets the custom top areas move the window, since the title bar is hidden.
-struct WindowDragArea: View {
-    var body: some View {
-        Color.clear
-            .contentShape(.rect)
-            .gesture(WindowDragGesture())
-    }
-}
-
+/// A standard source list, so macOS supplies the translucent material, selection and sizing.
 struct SidebarView: View {
     let store: AppStore
-    @State private var collapsed: Set<String> = []
+    @AppStorage("showPullRequestSection") private var showPullRequests = true
+    @AppStorage("showProjectSection") private var showProjects = true
     @Environment(\.openSettings) private var openSettings
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            WindowDragArea().frame(height: Theme.topBarHeight - 8)
-            accountMenu
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    row("Overview", "square.grid.2x2.fill", .purple, .overview)
-                    row("Issues", "smallcircle.filled.circle.fill", .green, .issues, count: store.issues.count)
-                    row("Repositories", "folder.fill", .blue, .repositories, count: store.repos.count)
-                    row("Workflows", "play.circle.fill", .orange, .workflows,
-                        count: store.runs.filter { $0.state.isActive }.count)
-
-                    section("Pull Requests") {
-                        ForEach(PRFilter.allCases) { filter in
-                            row(filter.rawValue, filter.icon, filter.color, .pullRequests(filter),
-                                count: store.pullRequests[filter]?.count ?? 0)
-                        }
-                    }
-
-                    section("Projects") {
-                        row("All Projects", "square.stack.3d.up.fill", .indigo, .projects)
-                        ForEach(store.projects.filter { !$0.isClosed }) { project in
-                            row(project.title, "rectangle.split.3x1.fill", .pink, .project(project))
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 12)
-            }
-
-            if let updated = store.lastUpdated {
-                Text(store.isDemo ? "Showing demo data" : "Updated \(updated.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(14)
-            }
-        }
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                LinearGradient(colors: [Color(light: "BFD2EC", dark: "1F2A44"),
-                                        Color(light: "CBD6EE", dark: "262744"),
-                                        Color(light: "E3D1EC", dark: "33243F")],
-                               startPoint: .top, endPoint: .bottom)
-                .opacity(0.85)
-            }
-        }
+    private var selection: Binding<SidebarSelection?> {
+        Binding(get: { store.selection }, set: { if let value = $0 { store.selection = value } })
     }
 
-    private var accountMenu: some View {
+    var body: some View {
+        List(selection: selection) {
+            Section {
+                row("Overview", "square.grid.2x2.fill", .overview)
+                row("Issues", "smallcircle.filled.circle.fill", .issues, count: store.issues.count)
+                row("Repositories", "folder.fill", .repositories, count: store.repos.count)
+                row("Workflows", "play.circle.fill", .workflows,
+                    count: store.runs.filter { $0.state.isActive }.count)
+            }
+            Section("Pull Requests", isExpanded: $showPullRequests) {
+                ForEach(PRFilter.allCases) { filter in
+                    row(filter.rawValue, filter.icon, .pullRequests(filter),
+                        count: store.pullRequests[filter]?.count ?? 0)
+                }
+            }
+            Section("Projects", isExpanded: $showProjects) {
+                row("All Projects", "square.stack.3d.up.fill", .projects)
+                ForEach(store.projects.filter { !$0.isClosed }) { project in
+                    row(project.title, "rectangle.split.3x1.fill", .project(project))
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { account }
+    }
+
+    private func row(_ title: String, _ symbol: String, _ target: SidebarSelection, count: Int = 0) -> some View {
+        Label {
+            Text(title).lineLimit(1)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .badge(count)
+        .tag(target)
+    }
+
+    private var account: some View {
         Menu {
             Button("Settings…") { openSettings() }
             Button("Refresh") { Task { await store.refresh() } }
             Divider()
             Button("Sign Out", role: .destructive) { store.signOut() }
         } label: {
-            HStack(spacing: 10) {
-                Avatar(url: store.viewer?.avatarURL, login: store.viewer?.login ?? "?", size: 34)
-                VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 9) {
+                Avatar(url: store.viewer?.avatarURL, login: store.viewer?.login ?? "?", size: 28)
+                VStack(alignment: .leading, spacing: 0) {
                     Text(store.viewer?.name ?? store.viewer?.login ?? "Connecting…")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.callout.weight(.medium))
                         .lineLimit(1)
-                    if let login = store.viewer?.login {
-                        Text("@\(login)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    Text(store.isDemo ? "Demo data" : store.viewer.map { "@\($0.login)" } ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 6)
             .contentShape(.rect)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-    }
-
-    @ViewBuilder
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        let isCollapsed = collapsed.contains(title)
-        Button {
-            collapsed.formSymmetricDifference([title])
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down").frame(width: 12)
-                Text(title.uppercased())
-                Spacer()
-            }
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.primary.opacity(0.75))
-            .padding(.horizontal, 10)
-            .padding(.top, 18)
-            .padding(.bottom, 6)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        if !isCollapsed { content() }
-    }
-
-    private func row(_ title: String, _ symbol: String, _ color: Color, _ target: SidebarSelection,
-                     count: Int = 0) -> some View {
-        let isSelected = store.selection == target
-        return Button {
-            if isSelected { store.path = [] } else { store.selection = target }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15))
-                    .foregroundStyle(color.gradient)
-                    .frame(width: 22)
-                Text(title).font(.system(size: 14, weight: isSelected ? .semibold : .regular)).lineLimit(1)
-                Spacer()
-                if count > 0 {
-                    Text("\(count)").font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(isSelected ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-extension PRFilter {
-    var color: Color {
-        switch self {
-        case .reviewRequested: .orange
-        case .created: .teal
-        case .assigned: .red
-        case .myRepos: .brown
-        case .involved: .cyan
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }

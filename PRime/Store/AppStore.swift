@@ -9,6 +9,22 @@ enum SidebarSelection: Hashable {
     case repositories
     case projects
     case project(Project)
+
+    // Projects are matched by id, so a refreshed title or item count keeps the sidebar row selected.
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+
+    private var key: String {
+        switch self {
+        case .overview: "overview"
+        case .pullRequests(let filter): "pulls:\(filter.rawValue)"
+        case .issues: "issues"
+        case .workflows: "workflows"
+        case .repositories: "repositories"
+        case .projects: "projects"
+        case .project(let project): "project:\(project.id)"
+        }
+    }
 }
 
 enum RepoTab: String, CaseIterable {
