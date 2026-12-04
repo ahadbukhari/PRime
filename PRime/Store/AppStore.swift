@@ -3,6 +3,7 @@ import Observation
 
 enum SidebarSelection: Hashable {
     case overview
+    case notifications
     case pullRequests(PRFilter)
     case issues
     case workflows
@@ -17,6 +18,7 @@ enum SidebarSelection: Hashable {
     private var key: String {
         switch self {
         case .overview: "overview"
+        case .notifications: "notifications"
         case .pullRequests(let filter): "pulls:\(filter.rawValue)"
         case .issues: "issues"
         case .workflows: "workflows"
@@ -38,6 +40,7 @@ enum Route: Hashable {
     case item(WorkItem)
     case repo(Repo)
     case run(WorkflowRun)
+    case notification(InboxNotification)
 }
 
 @MainActor
@@ -72,6 +75,7 @@ final class AppStore {
     private(set) var projectsError: String?
     private(set) var runs: [WorkflowRun] = []
     private(set) var runsError: String?
+    var inbox = NotificationInbox()
 
     // Status
     private(set) var isSignedIn = false
@@ -95,9 +99,11 @@ final class AppStore {
     private(set) var isDemo = false
     private var pollingTask: Task<Void, Never>?
     private var knownPRs: Set<String>?
+    /// When each pull request ("owner/name #1") was last announced, so two alerts never say the same thing.
+    private var announcements: [String: Date] = [:]
     private var started = false
     /// Bumped on sign-in and sign-out so that late responses from an old session are dropped.
-    private var generation = 0
+    private(set) var generation = 0
 
     init() {
         let defaults = UserDefaults.standard
@@ -172,6 +178,8 @@ final class AppStore {
         errorMessage = nil
         lastUpdated = nil
         knownPRs = nil
+        announcements = [:]
+        inbox = NotificationInbox()
         isLoading = false
         selection = .overview
         selected = nil
@@ -214,6 +222,8 @@ final class AppStore {
             pullRequests = newPRs
             issues = newIssues
             notifyAboutNewPRs()
+            await refreshNotifications(session: session)
+            guard session == generation else { return }
 
             if everything {
                 let newRepos = try await service.repositories()
@@ -293,13 +303,24 @@ final class AppStore {
         let watched = (pullRequests[.reviewRequested] ?? []) + (pullRequests[.myRepos] ?? [])
         if let knownPRs, notificationsEnabled {
             var seen = knownPRs
-            let fresh = watched.filter { $0.author != viewer?.login && seen.insert($0.id).inserted }
+            let fresh = watched.filter {
+                $0.author != viewer?.login && seen.insert($0.id).inserted && !wasRecentlyAnnounced($0.reference)
+            }
             for pr in fresh.prefix(3) {
+                recordAnnouncement(pr.reference)
                 NotificationManager.notify(title: "New pull request in \(pr.repo)",
                                            body: "#\(pr.number): \(pr.title)")
             }
         }
         knownPRs = (knownPRs ?? []).union(watched.map(\.id))
+    }
+
+    func recordAnnouncement(_ reference: String) {
+        announcements[reference] = .now
+    }
+
+    func wasRecentlyAnnounced(_ reference: String) -> Bool {
+        announcements[reference].map { $0.timeIntervalSinceNow > -900 } ?? false
     }
 
     func open(_ route: Route) {
@@ -317,6 +338,8 @@ final class AppStore {
         repos = DemoData.repos
         projects = DemoData.projects
         runs = DemoData.runs
+        inbox.items = DemoData.notifications
+        inbox.isLoaded = true
         lastUpdated = .now
     }
     #endif

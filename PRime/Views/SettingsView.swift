@@ -50,11 +50,11 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "arrow.triangle.pull")
-                .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 84, height: 84)
-                .background(Theme.blue.gradient, in: .rect(cornerRadius: 20))
+            Image(.appMark)
+                .resizable()
+                .frame(width: 104, height: 104)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
+                .accessibilityHidden(true)
             Text("Welcome to PRime").font(.largeTitle.bold())
             Text("Your repositories, pull requests, issues and projects in one native app.")
                 .foregroundStyle(.secondary)
@@ -70,7 +70,10 @@ struct ConnectView: View {
 
 struct SettingsView: View {
     @Bindable var store: AppStore
-    @AppStorage("appearance") private var appearance = Appearance.light
+    let updater: Updater
+    @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage(Updater.automaticKey) private var automaticUpdates = true
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
@@ -95,10 +98,39 @@ struct SettingsView: View {
                     Text("5 minutes").tag(300)
                     Text("15 minutes").tag(900)
                 }
-                Toggle("Notify me about new pull requests", isOn: $store.notificationsEnabled)
+                Toggle("Notify me about new pull requests, mentions and review requests", isOn: $store.notificationsEnabled)
+            }
+
+            Section("About") {
+                LabeledContent("Version", value: updater.current.description)
+                Toggle("Check for updates automatically", isOn: $automaticUpdates)
+                    .disabled(!updater.canInstall)
+                LabeledContent(updateStatus) {
+                    if case .available(let release) = updater.state {
+                        Button(updater.canInstall ? "Install and Relaunch" : "View Release") {
+                            if updater.canInstall { updater.install(release) } else { openURL(release.page) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else if updater.isBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Check Now") { Task { await updater.check() } }
+                    }
+                }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 500)
+        .frame(width: 500, height: 660)
+    }
+
+    private var updateStatus: String {
+        switch updater.state {
+        case .idle: "Updates come from GitHub releases"
+        case .checking: "Checking…"
+        case .upToDate: "PRime is up to date"
+        case .available(let release): "Version \(release.version) is available"
+        case .installing: "Installing…"
+        case .failed(let message): message
+        }
     }
 }

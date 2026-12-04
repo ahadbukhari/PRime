@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum Appearance: String, CaseIterable {
+    case system = "Match System"
     case light = "Light"
     case dark = "Dark"
-    case system = "Match System"
 
     var nsAppearance: NSAppearance? {
         switch self {
@@ -17,7 +17,8 @@ enum Appearance: String, CaseIterable {
 @main
 struct PRimeApp: App {
     @State private var store = AppStore()
-    @AppStorage("appearance") private var appearance = Appearance.light
+    @State private var updater = Updater()
+    @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some Scene {
         Window("PRime", id: "main") {
@@ -29,9 +30,15 @@ struct PRimeApp: App {
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1280, height: 800)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkFromMenu() }
+                    .disabled(updater.isBusy)
+            }
+        }
 
         Settings {
-            SettingsView(store: store)
+            SettingsView(store: store, updater: updater)
                 .tint(Theme.blue)
         }
 
@@ -39,10 +46,9 @@ struct PRimeApp: App {
             MenuBarView(store: store)
                 .tint(Theme.blue)
         } label: {
-            Image(systemName: "arrow.triangle.pull")
-            if store.reviewRequestCount > 0 {
-                Text("\(store.reviewRequestCount)")
-            }
+            MenuBarLabel(store: store)
+                // The status item always exists, so update checks start here.
+                .task { updater.start() }
         }
         .menuBarExtraStyle(.window)
     }
