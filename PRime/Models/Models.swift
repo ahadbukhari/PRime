@@ -86,7 +86,7 @@ nonisolated struct ChangedFile: Identifiable, Hashable, Sendable, Decodable {
     let patch: String?
 }
 
-nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable, Codable {
     case reviewRequested = "Review Requests"
     case created = "Created by Me"
     case assigned = "Assigned to Me"

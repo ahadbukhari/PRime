@@ -24,7 +24,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
-- Menu bar item and notifications for new pull requests
+- Menu bar item and notifications for new pull requests; click a notification to open its pull request or issue, even with the window closed (when signed out, it opens on GitHub)
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
 - Follows the macOS light or dark theme, or pick one in Settings

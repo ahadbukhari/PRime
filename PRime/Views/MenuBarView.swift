@@ -34,12 +34,7 @@ struct MenuBarView: View {
 
     private func showWindow() {
         dismiss()
-        openWindow(id: "main")
-        NSApp.activate()
-        for window in NSApp.windows where window.identifier?.rawValue.hasPrefix("main") == true {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        }
+        showMainWindow(openWindow)
     }
 }
 

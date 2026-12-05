@@ -16,6 +16,7 @@ enum Appearance: String, CaseIterable {
 
 @main
 struct PRimeApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var store = AppStore()
     @State private var updater = Updater()
     @AppStorage("appearance") private var appearance = Appearance.system
@@ -53,8 +54,9 @@ struct PRimeApp: App {
                 .tint(Theme.blue)
         } label: {
             MenuBarLabel(store: store)
-                // The status item always exists, so update checks start here.
+                // The status item always exists, so update checks start here and alert clicks are handled here.
                 .task { updater.start() }
+                .handlesAlertClicks(store: store)
         }
         .menuBarExtraStyle(.window)
     }

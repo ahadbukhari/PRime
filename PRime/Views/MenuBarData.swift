@@ -73,6 +73,7 @@ extension AppStore {
         selection = .pullRequests(filter)
         search = ""
         prState = .open
+        prRepo = nil
         collapsedRepos.remove(item.repo)
         selected = .item(item)
         path = []
