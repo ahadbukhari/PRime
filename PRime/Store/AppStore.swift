@@ -111,6 +111,8 @@ final class AppStore {
     private(set) var runsError: String?
     var inbox = NotificationInbox()
     var history: [HistoryKey: PRHistory] = [:]
+    /// Line comments not yet sent, by pull request id.
+    var reviewDrafts = AppStore.loadReviewDrafts()
 
     // Status
     private(set) var isSignedIn = false
@@ -227,6 +229,7 @@ final class AppStore {
 
     func signOut() {
         KeychainHelper.deleteToken()
+        forgetReviewDrafts()
         reset()
         Task { await service.setToken("") }
     }
@@ -253,6 +256,7 @@ final class AppStore {
         announcements = [:]
         inbox = NotificationInbox()
         history = [:]
+        reviewDrafts = AppStore.loadReviewDrafts()
         isLoading = false
         selection = .overview
         selected = nil
@@ -417,6 +421,7 @@ final class AppStore {
         runs = DemoData.runs
         inbox.items = DemoData.notifications
         inbox.isLoaded = true
+        reviewDrafts = [:]
         lastUpdated = .now
     }
     #endif

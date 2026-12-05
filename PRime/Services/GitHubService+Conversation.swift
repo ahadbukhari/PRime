@@ -58,12 +58,19 @@ nonisolated struct ThreadDTO: Decodable, Sendable {
     let originalLine: Int?
     let isResolved: Bool
     let isOutdated: Bool
+    let diffSide: String?
+    let viewerCanReply: Bool?
+    let viewerCanResolve: Bool?
+    let viewerCanUnresolve: Bool?
     let comments: Nodes<CommentDTO>
 
     var model: ReviewThread? {
         let items = comments.items
         guard !items.isEmpty else { return nil }
-        return ReviewThread(id: id, path: path, line: line ?? originalLine, isResolved: isResolved,
+        return ReviewThread(id: id, path: path, line: line ?? originalLine,
+                            side: diffSide.flatMap(DiffSide.init) ?? .right, canReply: viewerCanReply ?? false,
+                            canResolve: viewerCanResolve ?? false, canUnresolve: viewerCanUnresolve ?? false,
+                            isResolved: isResolved,
                             isOutdated: isOutdated, diffHunk: items[0].diffHunk ?? "", comments: items.map(\.model))
     }
 }
@@ -370,7 +377,8 @@ nonisolated extension Query {
           reviewRequests(first: 20) { nodes { requestedReviewer { \(reviewerFields) } } }
           latestReviews(first: 30) { nodes { state author { \(actor) } } }
           reviewThreads(last: 50) { nodes {
-            id path line originalLine isResolved isOutdated
+            id path line originalLine isResolved isOutdated diffSide
+            viewerCanReply viewerCanResolve viewerCanUnresolve
             comments(first: 30) { nodes {
               id body createdAt url diffHunk authorAssociation author { \(actor) } \(reactions)
               pullRequestReview { id }

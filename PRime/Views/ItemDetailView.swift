@@ -15,6 +15,10 @@ struct ItemDetailView: View {
     @State private var failed = false
     @State private var pendingMerge: MergeMethod?
     @State private var confirmClose = false
+    @State private var composer = ReviewComposer()
+    @State private var reviewing: ReviewRequest?
+    /// Whether the review summary was taken from the comment box, which is then emptied on sending.
+    @State private var summaryFromCommentBox = false
     @AppStorage("mergeMethod") private var preferredMethod = MergeMethod.merge
 
     init(item: WorkItem, store: AppStore) {
@@ -26,6 +30,12 @@ struct ItemDetailView: View {
     private var isOpen: Bool { item.state == .open }
     private var canAct: Bool { detail != nil && !isActing && !store.isDemo }
     private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var draftCount: Int { store.reviewDrafts[item.id]?.comments.count ?? 0 }
+
+    private struct ReviewRequest: Identifiable {
+        let verdict: ReviewVerdict
+        var id: String { verdict.rawValue }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +86,7 @@ struct ItemDetailView: View {
                     if tab == 0 {
                         conversation
                     } else {
-                        FilesView(files: detail?.files ?? [], isLoading: isLoading)
+                        FilesView(files: detail?.files ?? [], isLoading: isLoading, review: diffReview)
                     }
                     Text("Last updated \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption)
@@ -87,8 +97,31 @@ struct ItemDetailView: View {
                 .frame(maxWidth: 860)
                 .frame(maxWidth: .infinity)
             }
+            if item.kind == .pullRequest && detail != nil && (tab == 1 || draftCount > 0) {
+                ReviewBar(count: draftCount) {
+                    store.clearDrafts(of: item)
+                    composer.close()
+                } finish: {
+                    reviewing = ReviewRequest(verdict: .comment)
+                }
+            }
             if item.kind != .draft && tab == 0 {
-                composer
+                commentBox
+            }
+        }
+        .sheet(item: $reviewing, onDismiss: {
+            // Cancelled: what came from the comment box goes back there, edits included.
+            guard summaryFromCommentBox else { return }
+            (comment, composer.summary, summaryFromCommentBox) = (composer.summary, "", false)
+        }) { request in
+            ReviewSheet(item: item, store: store, composer: composer, verdict: request.verdict) { verdict in
+                if summaryFromCommentBox { comment = "" }
+                summaryFromCommentBox = false
+                show(verdict.success, failed: false)
+                Task {
+                    await load()
+                    await store.refresh(everything: false)
+                }
             }
         }
         .sheet(item: $pendingMerge) { method in
@@ -165,7 +198,7 @@ struct ItemDetailView: View {
         if detail == nil { return isLoading ? "Loading details…" : "Details couldn't be loaded, so actions are off." }
         if item.isDraftPR { return "Draft pull requests can't be merged." }
         if item.mergeable == "CONFLICTING" { return "Resolve the merge conflicts before merging." }
-        if !isOwn && trimmedComment.isEmpty { return "To request changes, write your feedback in the comment box first." }
+        if !isOwn && trimmedComment.isEmpty && draftCount == 0 { return "To request changes, write your feedback in the comment box first." }
         return nil
     }
 
@@ -179,22 +212,12 @@ struct ItemDetailView: View {
                                     && !item.mergeMethods.isEmpty) { pendingMerge = $0 }
 
                     if !isOwn {
-                        Button("Approve", systemImage: "checkmark") {
-                            let note = trimmedComment
-                            perform("Pull request approved.", clearsComment: true) { [item] in
-                                try await store.service.submitReview(item, event: "APPROVE", body: note)
-                            }
-                        }
+                        Button("Approve", systemImage: "checkmark") { review(.approve) }
                         .buttonStyle(ActionStyle(color: Color(hex: "1F8F45"), prominent: true))
                         .disabled(!canAct)
-                        Button("Request Changes", systemImage: "exclamationmark.bubble") {
-                            let note = trimmedComment
-                            perform("Changes requested.", clearsComment: true) { [item] in
-                                try await store.service.submitReview(item, event: "REQUEST_CHANGES", body: note)
-                            }
-                        }
+                        Button("Request Changes", systemImage: "exclamationmark.bubble") { review(.requestChanges) }
                         .buttonStyle(ActionStyle(color: Color(hex: "C2620A")))
-                        .disabled(trimmedComment.isEmpty || !canAct)
+                        .disabled((trimmedComment.isEmpty && draftCount == 0) || !canAct)
                     }
                 }
                 if let actionNote {
@@ -206,15 +229,55 @@ struct ItemDetailView: View {
         }
     }
 
-    private var conversation: some View {
-        ConversationView(item: item, detail: detail, isLoading: isLoading, actions: CommentActions(
+    /// Sends a verdict at once, unless line comments are waiting: then the review is shown before it goes.
+    private func review(_ verdict: ReviewVerdict) {
+        if draftCount > 0 {
+            if composer.summary.isEmpty && !trimmedComment.isEmpty {
+                composer.summary = comment
+                summaryFromCommentBox = true
+            }
+            reviewing = ReviewRequest(verdict: verdict)
+            return
+        }
+        let note = trimmedComment
+        perform(verdict.success, clearsComment: true) { [item] in
+            try await store.service.submitReview(item, verdict: verdict, body: note)
+        }
+    }
+
+    private var commentActions: CommentActions {
+        CommentActions(
             canReact: canAct,
             react: { subject, content, add in
                 perform(add ? "Reaction added." : "Reaction removed.") {
                     try await store.service.setReaction(content, on: subject, added: add)
                 }
             },
-            quote: item.kind == .draft ? nil : { quote($0) }))
+            quote: item.kind == .draft ? nil : { quote($0) },
+            reply: { thread, body, sent in
+                perform("Reply posted.", then: sent) { try await store.service.reply(to: thread.id, body: body) }
+            },
+            resolve: { thread, resolved in
+                perform(resolved ? "Conversation resolved." : "Conversation reopened.") {
+                    try await store.service.setResolved(resolved, thread: thread.id)
+                }
+            })
+    }
+
+    private var diffReview: DiffReview {
+        var actions = commentActions
+        // Quoting writes into the comment box, which the diff doesn't show.
+        actions.quote = nil
+        return DiffReview(item: item, store: store, composer: composer, threads: detail?.threads ?? [],
+                          canWrite: detail != nil, canPost: canAct, actions: actions) { range, body in
+            perform("Comment posted.", then: { composer.close() }) { [item] in
+                try await store.service.postLineComment(item, range: range, body: body)
+            }
+        }
+    }
+
+    private var conversation: some View {
+        ConversationView(item: item, detail: detail, isLoading: isLoading, actions: commentActions)
     }
 
     private func quote(_ source: ItemComment) {
@@ -226,7 +289,7 @@ struct ItemDetailView: View {
         commentFocused = true
     }
 
-    private var composer: some View {
+    private var commentBox: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
@@ -306,7 +369,7 @@ struct ItemDetailView: View {
         }
     }
 
-    private func perform(_ success: String, clearsComment: Bool = false,
+    private func perform(_ success: String, clearsComment: Bool = false, then: (() -> Void)? = nil,
                          _ action: @escaping () async throws -> Void) {
         guard !isActing else { return }
         isActing = true
@@ -318,6 +381,7 @@ struct ItemDetailView: View {
                     comment = ""
                     preview = false
                 }
+                then?()
                 show(success, failed: false)
                 await load()
                 await store.refresh(everything: false)
@@ -331,21 +395,6 @@ struct ItemDetailView: View {
     private func show(_ text: String, failed: Bool) {
         message = text
         self.failed = failed
-    }
-}
-
-struct FilesView: View {
-    let files: [ChangedFile]
-    let isLoading: Bool
-
-    var body: some View {
-        LazyVStack(spacing: 12) {
-            ForEach(files) { FileDiff(file: $0, startsExpanded: files.count <= 5) }
-            if files.isEmpty {
-                if isLoading { ProgressView() } else { Text("No changed files").foregroundStyle(.secondary) }
-            }
-        }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -375,73 +424,4 @@ struct DetailBar<Context: View, Actions: View>: View {
             Rectangle().fill(Theme.line).frame(height: 1)
         }
     }
-}
-
-private struct FileDiff: View {
-    let file: ChangedFile
-    @State private var expanded: Bool
-
-    init(file: ChangedFile, startsExpanded: Bool) {
-        self.file = file
-        _expanded = State(initialValue: startsExpanded)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").frame(width: 12)
-                    Text(file.filename).font(.callout.monospaced()).lineLimit(1).truncationMode(.head)
-                    if file.status != "modified" { Pill(text: file.status, color: .blue) }
-                    Spacer()
-                    Text("+\(file.additions)").foregroundStyle(.green)
-                    Text("−\(file.deletions)").foregroundStyle(.red)
-                }
-                .font(.caption.monospacedDigit())
-                .padding(10)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-
-            if expanded {
-                Divider()
-                diff
-            }
-        }
-        .card(padding: 0)
-    }
-
-    @ViewBuilder
-    private var diff: some View {
-        if let patch = file.patch {
-            let lines = patch.split(separator: "\n", omittingEmptySubsequences: false)
-            // Very large patches are truncated to keep scrolling smooth.
-            let shown = Array(lines.prefix(600).enumerated())
-            ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown, id: \.offset) { _, line in
-                        Text(line.isEmpty ? " " : String(line))
-                            .font(.system(.caption, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(DiffColor.background(for: line))
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .textSelection(.enabled)
-                .padding(.vertical, 6)
-            }
-            if lines.count > shown.count {
-                Text("\(lines.count - shown.count) more lines not shown.")
-                    .font(.caption).foregroundStyle(.secondary).padding(10)
-            }
-        } else {
-            Text("Binary file or diff too large to display.")
-                .font(.caption).foregroundStyle(.secondary).padding(10)
-        }
-    }
-
 }
