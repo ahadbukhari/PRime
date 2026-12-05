@@ -50,6 +50,16 @@ open PRime.xcodeproj
 
 Then press ⌘R.
 
+## Tests
+
+Press ⌘U in Xcode, or run:
+
+```bash
+xcodebuild test -project PRime.xcodeproj -scheme PRime -destination 'platform=macOS'
+```
+
+The unit tests in `PRimeTests` use Swift Testing. They never reach GitHub: requests go to a stub `URLProtocol`. They run inside a debug build of the app, which then doesn't look in your Keychain or sign in.
+
 ## Install
 
 Download the disk image from the [latest release](https://github.com/ahadbukhari/PRime/releases/latest), open it and drag PRime onto Applications. Or build the same image yourself, written to `dist/PRime-<version>.dmg`:
@@ -131,6 +141,7 @@ PRime colours code with a small tokenizer of its own (Swift, JavaScript and Type
 | `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications, updates |
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
+| `PRimeTests` | Unit tests |
 | `Design` | Script that draws the app icon |
 | `scripts` | Versioning and disk image build; `.github/workflows` builds published releases |
 

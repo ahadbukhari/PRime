@@ -12,11 +12,13 @@
   },
   "files": [
     { "kind": "folder", "path": "PRime", "target-membership": [ "PRime" ] },
+    { "kind": "folder", "path": "PRimeTests", "target-membership": [ "PRimeTests" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/PRime.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/PRimeTests.xctest", "id": "000000000000000000000220", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -63,6 +65,34 @@
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "PRimeTests",
+      "id": "000000000000000200000000",
+      "product": "Products/PRimeTests.xctest",
+      "product-type": "bundle.unit-test",
+      "test-host-target": "PRime",
+      "dependencies": [
+        "PRime",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "io.github.ahadbukhari.PRimeTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "macosx",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/PRime.app/Contents/MacOS/PRime",
       },
     },
   ],

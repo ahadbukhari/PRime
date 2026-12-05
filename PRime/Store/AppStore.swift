@@ -182,6 +182,10 @@ final class AppStore {
     // MARK: - Session
 
     func start() async {
+        #if DEBUG
+        // Unit tests run inside the app, which must then leave the Keychain and GitHub alone.
+        if ProcessInfo.processInfo.isRunningTests { return }
+        #endif
         guard !started else { return }
         started = true
         await restoreSession()
@@ -564,3 +568,10 @@ final class AppStore {
     }
     #endif
 }
+
+#if DEBUG
+extension ProcessInfo {
+    /// Set by Xcode in the app that hosts a test bundle.
+    nonisolated var isRunningTests: Bool { environment["XCTestConfigurationFilePath"] != nil }
+}
+#endif
