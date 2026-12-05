@@ -126,6 +126,8 @@ final class AppStore {
     private(set) var isSignedIn = false
     /// True until it is known whether there is a saved token, so the sign-in screen never flashes by.
     private(set) var isStarting = true
+    /// Set only when finding that out takes long enough to need a screen of its own.
+    private(set) var showsSplash = false
     /// Why a saved token couldn't be read, if it couldn't.
     private(set) var keychainError: String?
     private(set) var isLoading = false
@@ -145,6 +147,11 @@ final class AppStore {
     }
 
     let service = GitHubService()
+    let cache = SnapshotCache()
+    /// Whose snapshot is written; nil while signed out and in demo mode.
+    private var cacheOwner: Data?
+    /// The account shown came from disk, so the first refresh asks GitHub for it again.
+    private var viewerIsRestored = false
     private(set) var isDemo = false
     private var pollingTask: Task<Void, Never>?
     private var activityTask: Task<Void, Never>?
@@ -174,13 +181,22 @@ final class AppStore {
         await restoreSession()
     }
 
-    /// Looks for the saved token, keeping the splash screen up meanwhile.
+    /// Looks for the saved token. Usually that is quick and the window goes straight to its content;
+    /// when it isn't, the splash screen shows meanwhile.
     func restoreSession() async {
-        let shownAt = ContinuousClock.now
         isStarting = true
+        let splash = Task { () -> ContinuousClock.Instant? in
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return nil }
+            showsSplash = true
+            return .now
+        }
         await signInWithSavedToken()
-        // Long enough to read as a screen rather than a flicker.
-        try? await Task.sleep(until: shownAt + .milliseconds(1100), clock: .continuous)
+        splash.cancel()
+        // Once up, long enough to read as a screen rather than a flicker.
+        if let shownAt = await splash.value {
+            try? await Task.sleep(until: shownAt + .milliseconds(300), clock: .continuous)
+        }
+        showsSplash = false
         isStarting = false
     }
 
@@ -199,13 +215,22 @@ final class AppStore {
         guard !isSignedIn else { return }
         switch lookup {
         case .found(let token):
-            keychainError = nil
+            let session = generation
+            let owner = SnapshotCache.owner(of: token)
+            let snapshot = await cache.load(owner: owner)
+            // Connecting from Settings meanwhile takes precedence.
+            guard session == generation, !isSignedIn else { return }
             await service.setToken(token)
+            guard session == generation, !isSignedIn else { return }
+            keychainError = nil
+            cacheOwner = owner
+            if let snapshot { restore(snapshot) }
             isSignedIn = true
             NotificationManager.requestPermission()
             startPolling()
         case .missing:
             keychainError = nil
+            cache.clear()
         case .failed(let reason):
             keychainError = reason
         }
@@ -224,10 +249,12 @@ final class AppStore {
         do {
             let user = try await candidate.viewer()
             reset()
+            cache.clear()
             guard KeychainHelper.saveToken(token) else { return "Could not save the token to your Keychain." }
             await service.setToken(token)
             viewer = user
             keychainError = nil
+            cacheOwner = SnapshotCache.owner(of: token)
             isSignedIn = true
             NotificationManager.requestPermission()
             startPolling()
@@ -241,6 +268,7 @@ final class AppStore {
         KeychainHelper.deleteToken()
         forgetReviewDrafts()
         reset()
+        cache.clear()
         Task { await service.setToken("") }
     }
 
@@ -251,6 +279,8 @@ final class AppStore {
         activityTask = nil
         isSignedIn = false
         isDemo = false
+        cacheOwner = nil
+        viewerIsRestored = false
         viewer = nil
         pullRequests = [:]
         issues = []
@@ -280,6 +310,38 @@ final class AppStore {
         navigation = NavigationHistory()
     }
 
+    // MARK: - Snapshot
+
+    /// Shows what the last session read, until a refresh replaces it. Alerts still start from the first
+    /// refresh, so nothing here counts as seen or new.
+    func restore(_ snapshot: Snapshot) {
+        viewer = snapshot.viewer
+        viewerIsRestored = true
+        for (filter, list) in snapshot.pullRequests { restore(list, as: .pulls(filter)) }
+        if let list = snapshot.issues { restore(list, as: .issues) }
+        repos = snapshot.repos
+        projects = snapshot.projects
+        runs = snapshot.runs
+        if let kept = snapshot.inbox {
+            inbox.items = kept.items
+            inbox.hasOlder = kept.hasOlder
+            inbox.hasMoreUnread = kept.hasMoreUnread
+            inbox.fetchedAt = kept.fetchedAt
+            inbox.isLoaded = true
+        }
+        lastUpdated = snapshot.lastUpdated
+    }
+
+    private func restore(_ list: Snapshot.List, as target: OpenList) {
+        openPaging[target] = OpenPaging(total: list.total, hasMore: list.hasMore)
+        setItems(list.items, for: target)
+    }
+
+    func saveSnapshot() {
+        guard isSignedIn, !isDemo, let cacheOwner, let snapshot = makeSnapshot() else { return }
+        cache.save(snapshot, owner: cacheOwner)
+    }
+
     // MARK: - Refresh
 
     private func startPolling() {
@@ -300,12 +362,19 @@ final class AppStore {
         guard isSignedIn, !isDemo, !isLoading else { return }
         let session = generation
         isLoading = true
-        defer { if session == generation { isLoading = false } }
+        defer {
+            if session == generation {
+                isLoading = false
+                // Also after a failure partway: what did arrive is worth keeping.
+                saveSnapshot()
+            }
+        }
         do {
-            if viewer == nil {
+            if viewer == nil || viewerIsRestored {
                 let user = try await service.viewer()
                 guard session == generation else { return }
                 viewer = user
+                viewerIsRestored = false
             }
             guard let login = viewer?.login else { return }
 
@@ -320,6 +389,8 @@ final class AppStore {
             notifyAboutNewPRs()
             await refreshNotifications(session: session)
             guard session == generation else { return }
+            // Repositories and runs take a while; quitting meanwhile shouldn't lose the lists and inbox.
+            saveSnapshot()
 
             if everything {
                 let newRepos = try await service.repositories()

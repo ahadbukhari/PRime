@@ -20,12 +20,12 @@ nonisolated enum RunState: Sendable {
     var isActive: Bool { self == .running || self == .queued }
 }
 
-nonisolated struct WorkflowRun: Identifiable, Hashable, Sendable, Decodable {
-    nonisolated struct Actor: Hashable, Sendable, Decodable {
+nonisolated struct WorkflowRun: Identifiable, Hashable, Sendable, Codable {
+    nonisolated struct Actor: Hashable, Sendable, Codable {
         let login: String
         let avatar_url: URL?
     }
-    nonisolated struct Repository: Hashable, Sendable, Decodable {
+    nonisolated struct Repository: Hashable, Sendable, Codable {
         let full_name: String
     }
 

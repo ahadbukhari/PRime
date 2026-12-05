@@ -93,6 +93,7 @@ extension AppStore {
             guard session == generation else { return }
             inbox.readThrough[notification.id] = notification.updatedAt
             inbox.items = inbox.applyingLocalChanges(to: inbox.items)
+            saveSnapshot()
         } catch {
             if session == generation { errorMessage = error.localizedDescription }
         }
@@ -107,6 +108,7 @@ extension AppStore {
             inbox.doneThrough[notification.id] = notification.updatedAt
             inbox.items = inbox.applyingLocalChanges(to: inbox.items)
             if case .notification(let current) = selected, current.id == notification.id { selected = nil }
+            saveSnapshot()
         } catch {
             if session == generation { errorMessage = error.localizedDescription }
         }
@@ -125,6 +127,7 @@ extension AppStore {
             }
             inbox.items = inbox.applyingLocalChanges(to: inbox.items)
             inbox.hasMoreUnread = false
+            saveSnapshot()
         } catch {
             if session == generation { errorMessage = error.localizedDescription }
         }

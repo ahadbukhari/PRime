@@ -31,6 +31,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
 - Menu bar item and notifications for new pull requests; click a notification to open its pull request or issue, even with the window closed (when signed out, it opens on GitHub)
+- Opens with what you last saw: lists, repositories, projects, runs and the inbox are kept on disk and shown at launch while PRime refreshes them
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
 - Follows the macOS light or dark theme, or pick one in Settings
@@ -93,6 +94,8 @@ PRime uses a [classic personal access token](https://github.com/settings/tokens/
 | `project` | Projects boards |
 
 The token is stored in your macOS Keychain and is only sent to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are stored and sent unchanged.
+
+The last loaded lists and inbox, including titles and descriptions from private repositories, are saved in `~/Library/Caches` in a file only your user can read. It never holds the token, is shown only with the token it was read with, and is deleted when you sign out or connect another token.
 
 ## Demo mode
 

@@ -25,8 +25,9 @@ extension AppStore {
 
     /// In the Inbox, whose detail pane loads the subject and offers GitHub if it can't.
     private func showThread(_ alerted: InboxNotification) {
-        // The list may hold a newer copy, or none yet right after a launch.
-        let thread = inbox.items.first { $0.id == alerted.id } ?? alerted
+        // The list may hold a newer copy. Right after a launch it may hold an older one from disk, or none.
+        let listed = inbox.items.first { $0.id == alerted.id && $0.updatedAt >= alerted.updatedAt }
+        let thread = listed ?? alerted
         selection = .notifications
         search = ""
         collapsedRepos.remove(thread.repo)

@@ -15,15 +15,17 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if store.isStarting {
+            if store.showsSplash {
                 SplashView()
                     .transition(.opacity)
+            } else if store.isStarting {
+                Theme.canvas
             } else {
                 content
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: store.isStarting)
+        .animation(.easeInOut(duration: 0.25), value: store.showsSplash)
     }
 
     @ViewBuilder
