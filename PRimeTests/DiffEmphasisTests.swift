@@ -36,6 +36,15 @@ struct IgnoreWhitespaceTests {
     }
 }
 
+struct WhitespaceOnlyTests {
+    @Test(arguments: [("@@ -1 +1 @@\n-  a\n+a", true, true), ("@@ -1 +1 @@\n-  a\n+a", false, false),
+                      ("@@ -1 +1 @@\n-a\n+b", true, false)])
+    func knowsWhenNothingElseChanged(_ patch: String, _ ignoring: Bool, _ expected: Bool) async {
+        let diff = await PreparedDiff.make(patch: patch, path: "a.swift", ignoringWhitespace: ignoring)
+        #expect(diff.hasOnlyWhitespaceChanges == expected)
+    }
+}
+
 struct WordDiffTests {
     private func marked(_ text: String, _ ranges: [Range<Int>]) -> [String] {
         let characters = Array(text)

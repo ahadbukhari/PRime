@@ -181,6 +181,11 @@ nonisolated struct PreparedDiff: Sendable {
     let emphasis: [DiffLine.ID: [Range<Int>]]
     let ignoresWhitespace: Bool
 
+    /// Nothing is left to mark once whitespace is set aside.
+    var hasOnlyWhitespaceChanges: Bool {
+        ignoresWhitespace && !lines.contains { $0.kind == .addition || $0.kind == .deletion }
+    }
+
     @concurrent
     static func make(patch: String, path: String, ignoringWhitespace: Bool = false) async -> PreparedDiff {
         var lines = DiffLine.parse(patch)

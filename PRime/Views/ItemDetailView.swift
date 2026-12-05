@@ -371,7 +371,8 @@ struct ItemDetailView: View {
     /// Getting the pull request ready to merge. Each button appears only when GitHub would allow it.
     @ViewBuilder
     private var branchActions: some View {
-        if management.canMarkReady || management.canUpdateBranch || management.canEnableAutoMerge
+        if management.canMarkReady || management.canConvertToDraft || management.canUpdateBranch
+            || management.canEnableAutoMerge
             || management.canDisableAutoMerge {
             HStack(spacing: 10) {
                 if management.canMarkReady {
@@ -380,6 +381,14 @@ struct ItemDetailView: View {
                             try await store.service.markReadyForReview(item)
                         }
                     }
+                }
+                if management.canConvertToDraft {
+                    Button("Convert to Draft", systemImage: "pencil.and.outline") {
+                        manage("Converted #\(item.number) to a draft.") { [item] in
+                            try await store.service.convertToDraft(item)
+                        }
+                    }
+                    .help("Mark this pull request as not ready to merge")
                 }
                 if management.canUpdateBranch {
                     Button("Update Branch", systemImage: "arrow.triangle.2.circlepath") {

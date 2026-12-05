@@ -182,6 +182,10 @@ struct RunDetailView: View {
                     if !artifacts.isEmpty {
                         Text("Artifacts").font(.title3.bold())
                         ArtifactList(artifacts: artifacts, repo: run.repo, store: store) { show($0, failed: true) }
+                        if artifacts.count >= GitHubService.artifactLimit {
+                            MoreNotice(message: "Only the first \(GitHubService.artifactLimit) artifacts are listed.",
+                                       url: run.html_url)
+                        }
                     }
                 }
                 .padding(24)

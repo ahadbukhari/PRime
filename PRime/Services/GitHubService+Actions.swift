@@ -32,9 +32,12 @@ extension GitHubService {
         return lines.suffix(lastLines).joined(separator: "\n")
     }
 
+    /// One request's worth; a run rarely keeps more.
+    static let artifactLimit = 100
+
     func artifacts(of run: WorkflowRun) async throws -> [WorkflowArtifact] {
         nonisolated struct Response: Decodable { let artifacts: [WorkflowArtifact] }
-        let data = try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/artifacts?per_page=100")
+        let data = try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/artifacts?per_page=\(Self.artifactLimit)")
         return try decoder.decode(Response.self, from: data).artifacts
     }
 

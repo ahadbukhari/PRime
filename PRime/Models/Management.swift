@@ -13,6 +13,7 @@ nonisolated struct PRManagement: Hashable, Sendable {
     var canAssign = false
     var canLabel = false
     var canMarkReady = false
+    var canConvertToDraft = false
     var canUpdateBranch = false
     var canEnableAutoMerge = false
     var canDisableAutoMerge = false

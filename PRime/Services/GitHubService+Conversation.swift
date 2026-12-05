@@ -309,6 +309,7 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
             canAssign: viewerCanAssign ?? false,
             canLabel: viewerCanLabel ?? false,
             canMarkReady: isOpen && item.isDraftPR && viewerCanUpdate == true,
+            canConvertToDraft: isOpen && !item.isDraftPR && viewerCanUpdate == true,
             canUpdateBranch: isOpen && viewerCanUpdateBranch == true,
             canEnableAutoMerge: isOpen && autoMerge == nil && repository.autoMergeAllowed == true
                 && viewerCanEnableAutoMerge == true && !item.mergeMethods.isEmpty,

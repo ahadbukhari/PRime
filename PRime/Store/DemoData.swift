@@ -386,7 +386,8 @@ enum DemoData {
         let isOpen = item.state == .open
         let autoMerge = isOpen && item.id == "pr311" ? AutoMerge(method: .squash, enabledBy: "hubot") : nil
         return PRManagement(canEditTitle: true, canRequestReviews: isOpen, canAssign: true, canLabel: true,
-                            canMarkReady: isOpen && item.isDraftPR, canUpdateBranch: isOpen && item.id != "pr311",
+                            canMarkReady: isOpen && item.isDraftPR,
+                            canConvertToDraft: isOpen && !item.isDraftPR, canUpdateBranch: isOpen && item.id != "pr311",
                             canEnableAutoMerge: isOpen && !item.isDraftPR && autoMerge == nil,
                             canDisableAutoMerge: autoMerge != nil, autoMerge: autoMerge)
     }

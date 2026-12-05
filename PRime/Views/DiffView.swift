@@ -342,6 +342,14 @@ private struct FileSection: View {
         let entries = style == .unified ? unified(shown, placed)
             : split(showsAll || shown.count == diff.lines.count ? diff.splitRows : SplitRow.pairing(shown), placed)
 
+        if diff.hasOnlyWhitespaceChanges {
+            Text("Only whitespace changed in this file.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSlice(.middle)
+        }
         ForEach(entries) { entry in
             switch entry {
             case .line(let line, let isSelected):

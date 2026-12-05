@@ -155,6 +155,13 @@ struct GraphQLTests {
         #expect(stub.requests.first?.variables["path"] == "a.swift")
     }
 
+    @Test func turnsAPullRequestBackIntoADraft() async throws {
+        let stub = GitHubStub([.json(#"{"data":{}}"#)])
+        try await stub.service().convertToDraft(makeItem())
+        #expect(stub.requests.first?.query.contains("convertPullRequestToDraft") == true)
+        #expect(stub.requests.first?.variables == ["id": "octocat/pulse#1"])
+    }
+
     @Test func saysSoWhenAnAnswerMakesNoSense() async {
         let stub = GitHubStub([.json(#"{"data":{"viewer":{}}}"#)])
         let error = await #expect(throws: GitHubError.self) { try await stub.service().viewer() }

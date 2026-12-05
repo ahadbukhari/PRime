@@ -22,7 +22,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **All pull requests of a repository:** pick one above any pull request list to see its open, merged and closed pull requests
 - **Create pull requests** from any pushed branch, with the commits and files it brings, a suggested title, Markdown preview and drafts (⇧⌘N)
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
-- **Manage pull requests**: request and remove reviewers and teams, edit labels, assignees and the title, mark a draft ready for review, update the branch from its base, and enable or disable auto-merge. Only what the repository and your permissions allow is shown
+- **Manage pull requests**: request and remove reviewers and teams, edit labels, assignees and the title, mark a draft ready for review or turn a pull request back into a draft, update the branch from its base, and enable or disable auto-merge. Only what the repository and your permissions allow is shown
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
 - **Browse code** as on github.com: a repository opens on its folders and files, with each one's last commit and the folder's README. Switch branches, follow the path back up, and read files with line numbers, syntax colouring, Markdown preview and pictures
 - **Quick open (⌘K)**: jump to any loaded repository, pull request or issue, or search all of GitHub, entirely from the keyboard
@@ -59,7 +59,7 @@ Press ⌘U in Xcode, or run:
 xcodebuild test -project PRime.xcodeproj -scheme PRime -destination 'platform=macOS'
 ```
 
-The unit tests in `PRimeTests` use Swift Testing. They never reach GitHub: requests go to a stub `URLProtocol`. They run inside a debug build of the app, which then doesn't look in your Keychain or sign in.
+The unit tests in `PRimeTests` use Swift Testing, and run on every pull request. They never reach GitHub: requests go to a stub `URLProtocol`. They run inside a debug build of the app, which then doesn't look in your Keychain or sign in.
 
 ## Install
 
