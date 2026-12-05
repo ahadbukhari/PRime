@@ -29,7 +29,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 
 ## Requirements
 
-- macOS 27.2 or later
+- macOS 26.0 or later
 - Xcode 27.2 or later
 
 ## Build and run
