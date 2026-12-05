@@ -56,6 +56,9 @@ struct RootView: View {
                     .accessibilityHidden(true)
                 }
             }
+            .overlay {
+                if store.quickOpen.isShown { QuickOpenPanel(store: store) }
+            }
             .onChange(of: store.location) { old, new in store.navigation.record(from: old, to: new) }
             .onChange(of: store.isDetailExpanded) { _, expanded in
                 if expanded {
@@ -83,6 +86,7 @@ struct RootView: View {
 
     private var currentRepo: Repo? {
         if case .repo(let repo) = store.path.last ?? store.selected { return repo }
+        if case .code(let location) = store.path.last { return location.repo }
         if case .repo(let repo) = store.selection { return repo }
         return nil
     }
@@ -266,6 +270,7 @@ struct RootView: View {
         case .item(let item): ItemDetailView(item: item, store: store).id(item.id)
         case .repo(let repo): RepoDetailView(repo: repo, store: store).id(repo.id)
         case .run(let run): RunDetailView(run: run, store: store).id(run.id)
+        case .code(let location): CodeBrowserView(location: location, store: store).id(location)
         case .notification(let notification):
             NotificationDetailView(notification: notification, store: store).id(notification.id)
         }

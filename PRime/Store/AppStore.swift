@@ -46,17 +46,18 @@ enum RunFilter: String, CaseIterable {
 }
 
 enum RepoTab: String, CaseIterable {
+    case code = "Code"
     case pullRequests = "Pull Requests"
     case issues = "Issues"
     case actions = "Actions"
     case releases = "Releases"
-    case readme = "README"
 }
 
 enum Route: Hashable {
     case item(WorkItem)
     case repo(Repo)
     case run(WorkflowRun)
+    case code(CodeLocation)
     case notification(InboxNotification)
 }
 
@@ -68,7 +69,7 @@ final class AppStore {
         didSet {
             guard selection != oldValue else { return }
             lastSelection[selection.mode] = selection
-            if case .repo = selection { repoTab = .pullRequests }
+            if case .repo = selection { repoTab = .code }
             path = []
             selected = nil
             search = ""
@@ -98,7 +99,7 @@ final class AppStore {
     /// The page last seen in each sidebar area.
     private(set) var lastSelection: [SidebarMode: SidebarSelection] = [.activity: .overview]
     var search = ""
-    var repoTab = RepoTab.pullRequests
+    var repoTab = RepoTab.code
     /// Repository groups the user has folded away.
     var collapsedRepos: Set<String> = []
 
@@ -116,6 +117,10 @@ final class AppStore {
     var history: [HistoryKey: PRHistory] = [:]
     /// Line comments not yet sent, by pull request id.
     var reviewDrafts = AppStore.loadReviewDrafts()
+    /// Folders, files and branches read on repositories' Code tabs.
+    var code = CodeBrowser()
+    /// The ⌘K panel and what it remembers.
+    var quickOpen = QuickOpenState()
 
     // Status
     private(set) var isSignedIn = false
@@ -263,6 +268,8 @@ final class AppStore {
         inbox = NotificationInbox()
         history = [:]
         reviewDrafts = AppStore.loadReviewDrafts()
+        code = CodeBrowser()
+        quickOpen = QuickOpenState()
         isLoading = false
         selection = .overview
         selected = nil
@@ -428,7 +435,7 @@ final class AppStore {
     }
 
     func open(_ route: Route) {
-        if case .repo = route { repoTab = .pullRequests }
+        if case .repo = route { repoTab = .code }
         path.append(route)
     }
 

@@ -183,7 +183,7 @@ nonisolated enum Query {
     """
 
     /// For selections on a union that may contain either kind.
-    private static let itemFields = """
+    static let itemFields = """
     ... on PullRequest { \(pullRequestFields) }
     ... on Issue { \(issueFields) }
     """
@@ -208,6 +208,14 @@ nonisolated enum Query {
     }
     """
 
+    static let repoFields = """
+    id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
+    pullRequests(states: OPEN) { totalCount }
+    issues(states: OPEN) { totalCount }
+    primaryLanguage { name color }
+    defaultBranchRef { name }
+    """
+
     static let repositories = """
     query($cursor: String) {
       viewer {
@@ -216,13 +224,7 @@ nonisolated enum Query {
                      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
                      orderBy: {field: PUSHED_AT, direction: DESC}) {
           pageInfo { hasNextPage endCursor }
-          nodes {
-            id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
-            pullRequests(states: OPEN) { totalCount }
-            issues(states: OPEN) { totalCount }
-            primaryLanguage { name color }
-            defaultBranchRef { name }
-          }
+          nodes { \(repoFields) }
         }
       }
     }
