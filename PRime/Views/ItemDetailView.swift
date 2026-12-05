@@ -10,6 +10,9 @@ struct ItemDetailView: View {
     @State private var preview = false
     @FocusState private var commentFocused: Bool
     @State private var isLoading = false
+    @State private var depth = DetailDepth()
+    /// Identifies the latest load, so a slower earlier one cannot overwrite it.
+    @State private var loadRequest = 0
     @State private var isActing = false
     @State private var message: String?
     @State private var failed = false
@@ -104,7 +107,8 @@ struct ItemDetailView: View {
                 }
             } else {
                 filesHeader
-                FilesView(item: item, model: files, isLoading: isLoading, review: diffReview) {
+                FilesView(item: item, model: files, isLoading: isLoading, detail: detail, paging: paging,
+                          review: diffReview) {
                     show($0, failed: true)
                 }
             }
@@ -159,10 +163,29 @@ struct ItemDetailView: View {
         .onDisappear { store.isDetailExpanded = false }
     }
 
+    private var fileCount: String {
+        guard let detail else { return "0" }
+        return detail.unloadedFiles > 0 ? "\(detail.files.count) of \(detail.totalFiles)" : "\(detail.files.count)"
+    }
+
+    private var paging: DetailPaging {
+        DetailPaging(isLoading: isLoading, moreFiles: { loadMore(\.filePages, by: 3) },
+                     olderHistory: { loadMore(\.timelinePages) }, olderThreads: { loadMore(\.threadPages) })
+    }
+
+    private func loadMore(_ part: WritableKeyPath<DetailDepth, Int>, by pages: Int = 1) {
+        guard !isLoading else { return }
+        depth[keyPath: part] += pages
+        isLoading = true
+        Task {
+            if await !load() { depth[keyPath: part] -= pages }
+        }
+    }
+
     private var sectionPicker: some View {
         Picker("Section", selection: $tab) {
             Text("Conversation").tag(0)
-            Text("Files (\(detail?.files.count ?? 0))").tag(1)
+            Text("Files (\(fileCount))").tag(1)
         }
         .segmentedStyle()
     }
@@ -440,7 +463,7 @@ struct ItemDetailView: View {
 
     private var conversation: some View {
         ConversationView(item: item, detail: detail, isLoading: isLoading, actions: commentActions,
-                         editing: listEditing)
+                         editing: listEditing, paging: paging)
     }
 
     private func quote(_ source: ItemComment) {
@@ -513,25 +536,33 @@ struct ItemDetailView: View {
         commentFocused = true
     }
 
-    private func load() async {
-        guard item.kind != .draft else { return }
+    /// False when GitHub couldn't be read.
+    @discardableResult
+    private func load() async -> Bool {
+        guard item.kind != .draft else { return true }
         #if DEBUG
         if store.isDemo {
-            let sample = DemoData.detail(for: item)
+            let sample = DemoData.detail(for: item, depth: depth)
             detail = sample
             files.update(files: sample.files, viewed: sample.viewed)
-            return
+            isLoading = false
+            return true
         }
         #endif
+        loadRequest += 1
+        let request = loadRequest
         isLoading = true
-        defer { isLoading = false }
+        defer { if request == loadRequest { isLoading = false } }
         do {
-            let loaded = try await store.service.detail(for: item)
+            let loaded = try await store.service.detail(for: item, depth: depth)
+            guard request == loadRequest else { return true }
             detail = loaded
             item = loaded.item
             files.update(files: loaded.files, viewed: loaded.viewed)
+            return true
         } catch {
             if !Task.isCancelled { show(error.localizedDescription, failed: true) }
+            return false
         }
     }
 

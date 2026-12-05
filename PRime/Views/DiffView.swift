@@ -61,6 +61,9 @@ struct FilesView: View {
     let item: WorkItem
     let model: FilesModel
     let isLoading: Bool
+    /// What of the pull request wasn't fetched.
+    var detail: ItemDetail?
+    let paging: DetailPaging
     let review: DiffReview
     let failed: (String) -> Void
 
@@ -76,6 +79,7 @@ struct FilesView: View {
         VStack(spacing: 0) {
             controls
             Rectangle().fill(Theme.line).frame(height: 1)
+            missing
             HStack(spacing: 0) {
                 if showsTree {
                     // The diff always keeps most of the room.
@@ -135,9 +139,6 @@ struct FilesView: View {
                         ForEach(model.files) { file in
                             FileSection(item: item, file: file, style: style, model: model, review: review, failed: failed)
                         }
-                        if model.files.count >= 300 {
-                            truncationNote
-                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
@@ -157,15 +158,28 @@ struct FilesView: View {
         }
     }
 
-    private var truncationNote: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "info.circle")
-            Text("Only the first \(model.files.count) files are shown.")
-            if let url = item.url?.appending(path: "files") { Link("See them all on GitHub", destination: url) }
+    /// Above the diffs, where it is seen without scrolling to their end.
+    @ViewBuilder
+    private var missing: some View {
+        if let detail, detail.unloadedFiles > 0 || detail.unloadedThreads > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                if detail.unloadedFiles > 0 {
+                    let limit = detail.canLoadMoreFiles ? "" : " GitHub lists no more than these here."
+                    MoreNotice(message: "\(detail.files.count) of \(detail.totalFiles) changed files loaded.\(limit)",
+                               action: detail.canLoadMoreFiles ? "Load more files" : nil,
+                               isLoading: paging.isLoading, load: paging.moreFiles,
+                               url: item.url?.appending(path: "files"))
+                }
+                if detail.unloadedThreads > 0 {
+                    MoreNotice(message: "\(counted(detail.unloadedThreads, "older code thread")) not loaded.",
+                               action: "Load older", isLoading: paging.isLoading, load: paging.olderThreads)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle().fill(Theme.line).frame(height: 1)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.top, 14)
     }
 }
 

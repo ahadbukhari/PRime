@@ -178,6 +178,12 @@ struct ItemListColumn: View {
 
     private var source: [WorkItem] { historyKey == nil ? items : past?.items ?? [] }
 
+    /// Set while the list shows one of those that refreshes bring.
+    private var openList: OpenList? {
+        guard historyKey == nil else { return nil }
+        return filter.map { .pulls($0) } ?? .issues
+    }
+
     private var isLoading: Bool {
         guard historyKey != nil else { return store.isLoading && items.isEmpty }
         return past.map { !$0.isLoaded && $0.error == nil } ?? true
@@ -230,6 +236,7 @@ struct ItemListColumn: View {
                     ForEach(visible) { row($0) }
                 }
                 if let key = historyKey { historyFooter(key) }
+                if let list = openList, !visible.isEmpty { openFooter(list) }
             }
             .padding(8)
         }
@@ -243,7 +250,9 @@ struct ItemListColumn: View {
                         EmptyState(title: emptyTitle, symbol: past?.error == nil ? "checkmark" : "exclamationmark.triangle",
                                    message: past?.error ?? "")
                             .fixedSize(horizontal: false, vertical: true)
+                        if let key = historyKey { historyLimit(key) }
                         if let key = historyKey, store.canLoadOlder(key) { olderButton(key) }
+                        if let list = openList { openFooter(list) }
                     }
                 }
             }
@@ -297,8 +306,45 @@ struct ItemListColumn: View {
     }
 
     private var subtitle: String {
-        guard filter != nil else { return "Open · \(counted(visible.count, "issue"))" }
-        return "\(store.prState.rawValue) · \(counted(visible.count, "pull request"))"
+        let noun = filter == nil ? "issue" : "pull request"
+        let state = filter == nil ? "Open" : store.prState.rawValue
+        // While there is more to load, say how much of it is here.
+        if let list = openList, store.openPaging[list]?.hasMore == true, store.search.isEmpty {
+            return "\(state) · \(visible.count) of \(counted(store.openCount(list), noun))"
+        }
+        guard historyKey != nil, past?.hasMore == true else { return "\(state) · \(counted(visible.count, noun))" }
+        return "\(state) · \(visible.count)+ \(noun)s"
+    }
+
+    @ViewBuilder
+    private func openFooter(_ list: OpenList) -> some View {
+        if let paging = store.openPaging[list], paging.hasMore {
+            VStack(spacing: 4) {
+                if let error = paging.error { Text(error).font(.callout).foregroundStyle(.red) }
+                let loaded = "\(store.loadedItems(list).count) of \(store.openCount(list)) loaded."
+                MoreNotice(message: store.search.isEmpty ? loaded : "\(loaded) Search covers only these.",
+                           action: store.canLoadMore(list) ? "Load more" : nil, isLoading: paging.isLoading,
+                           load: { Task { await store.loadMore(list) } },
+                           url: store.canLoadMore(list) ? nil : searchURL(list))
+            }
+            .padding(10)
+        }
+    }
+
+    /// The same list on GitHub.
+    private func searchURL(_ list: OpenList) -> URL? {
+        var components = URLComponents(string: "https://github.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: list.query(login: store.viewer?.login ?? "")),
+                                  URLQueryItem(name: "type", value: filter == nil ? "issues" : "pullrequests")]
+        return components?.url
+    }
+
+    /// Past the last page PRime asks for, say that the list goes on.
+    @ViewBuilder
+    private func historyLimit(_ key: HistoryKey) -> some View {
+        if past?.hasMore == true && !store.canLoadOlder(key) {
+            MoreNotice(message: "PRime stops loading here. Older pull requests are on GitHub.").padding(10)
+        }
     }
 
     private var stateBar: some View {
@@ -315,6 +361,7 @@ struct ItemListColumn: View {
                 Text(error).font(.callout).foregroundStyle(.red).padding(10)
             }
             if store.canLoadOlder(key) { olderButton(key) }
+            historyLimit(key)
         }
     }
 

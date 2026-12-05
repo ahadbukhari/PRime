@@ -201,6 +201,7 @@ nonisolated enum Query {
     static let search = """
     query($q: String!, $after: String) {
       search(query: $q, type: ISSUE, first: 50, after: $after) {
+        totalCount: issueCount
         pageInfo { hasNextPage endCursor }
         nodes { \(itemFields) }
       }
@@ -228,10 +229,14 @@ nonisolated enum Query {
     """
 
     static let repoItems = """
-    query($owner: String!, $name: String!) {
+    query($owner: String!, $name: String!, $prs: String, $issues: String) {
       repository(owner: $owner, name: $name) {
-        pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(pullRequestFields) } }
-        issues(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(issueFields) } }
+        pullRequests(first: 50, after: $prs, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount pageInfo { hasNextPage endCursor } nodes { \(pullRequestFields) }
+        }
+        issues(first: 50, after: $issues, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount pageInfo { hasNextPage endCursor } nodes { \(issueFields) }
+        }
       }
     }
     """

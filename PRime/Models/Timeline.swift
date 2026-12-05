@@ -178,6 +178,18 @@ nonisolated struct Check: Identifiable, Hashable, Sendable {
     var url: URL?
 }
 
+/// How much of a long pull request or issue to fetch. Each "load more" adds a page.
+nonisolated struct DetailDepth: Sendable, Equatable {
+    /// Pages of 100 changed files.
+    var filePages = 3
+    /// Pages of 100 timeline events and of 50 code threads, counted back from the newest.
+    var timelinePages = 1
+    var threadPages = 1
+
+    /// GitHub's file listing stops at 3,000 files.
+    static let maxFilePages = 30
+}
+
 nonisolated struct ItemDetail: Sendable {
     var item: WorkItem
     var timeline: [TimelineEntry]
@@ -194,6 +206,14 @@ nonisolated struct ItemDetail: Sendable {
     var management = PRManagement()
     /// True when GitHub has more history than was fetched.
     var isTruncated = false
+    /// Changed files in the pull request, which may be more than were fetched.
+    var totalFiles = 0
+    var canLoadMoreFiles = false
+    /// Older code threads, and checks, GitHub has beyond those fetched.
+    var unloadedThreads = 0
+    var unloadedChecks = 0
+
+    var unloadedFiles: Int { max(0, totalFiles - files.count) }
 
     /// Every code thread, whether it arrived with a review or on its own.
     var threads: [ReviewThread] {

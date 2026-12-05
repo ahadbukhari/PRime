@@ -42,8 +42,13 @@ struct RepoDetailView: View {
     let repo: Repo
     @Bindable var store: AppStore
 
-    @State private var prs: [WorkItem] = []
-    @State private var issues: [WorkItem] = []
+    @State private var prs = ItemPages()
+    @State private var issues = ItemPages()
+    @State private var prPages = 1
+    @State private var issuePages = 1
+    @State private var isLoadingMore = false
+    /// Identifies the latest read of the lists, so a slower earlier one cannot overwrite it.
+    @State private var itemsRequest = 0
     @State private var readme: String?
     @State private var runs: [WorkflowRun] = []
     @State private var runsError: String?
@@ -117,7 +122,8 @@ struct RepoDetailView: View {
         }
         .sheet(isPresented: $showNewPullRequest) {
             NewPullRequestSheet(initial: repo, store: store) { item in
-                prs.insert(item, at: 0)
+                prs.items.insert(item, at: 0)
+                prs.total += 1
                 store.open(.item(item))
             }
         }
@@ -134,9 +140,11 @@ struct RepoDetailView: View {
                 Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
                     .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
                     .disabled(repo.isArchived)
-                itemGroup(prs, empty: "No open pull requests")
+                itemGroup(prs.items, empty: "No open pull requests")
+                moreItems(prs, pages: $prPages)
             case .issues:
-                itemGroup(issues, empty: "No open issues")
+                itemGroup(issues.items, empty: "No open issues")
+                moreItems(issues, pages: $issuePages)
             case .actions:
                 Button("Run Workflow…", systemImage: "play.fill") { showDispatch = true }
                     .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
@@ -174,11 +182,58 @@ struct RepoDetailView: View {
         ItemGroup(items: items, empty: empty, store: store)
     }
 
+    @ViewBuilder
+    private func moreItems(_ list: ItemPages, pages: Binding<Int>) -> some View {
+        if list.hasMore {
+            let canLoad = pages.wrappedValue < AppStore.openPageLimit
+            MoreNotice(message: "\(list.items.count) of \(list.count) loaded.", action: canLoad ? "Load more" : nil,
+                       isLoading: isLoadingMore, load: { loadMore(pages) },
+                       url: canLoad ? nil : repo.url.appending(path: store.repoTab == .issues ? "issues" : "pulls"))
+        }
+    }
+
+    private func loadMore(_ pages: Binding<Int>) {
+        guard !isLoadingMore else { return }
+        isLoadingMore = true
+        pages.wrappedValue += 1
+        Task {
+            do {
+                try await loadItems()
+            } catch {
+                pages.wrappedValue -= 1
+                self.error = error.localizedDescription
+            }
+            isLoadingMore = false
+        }
+    }
+
+    private func loadItems() async throws {
+        #if DEBUG
+        if store.isDemo {
+            var open = ItemPages(items: (DemoData.pullRequests[.involved] ?? []).filter { $0.repo == repo.fullName })
+            var raised = ItemPages(items: DemoData.issues.filter { $0.repo == repo.fullName })
+            if issuePages > 1 {
+                raised.items += DemoData.more(.issues).filter { $0.repo == repo.fullName }
+            } else if repo.fullName == "octocat/pulse" {
+                (raised.total, raised.hasMore) = (raised.items.count + 1, true)
+            }
+            open.total = open.items.count
+            (prs, issues) = (open, raised)
+            return
+        }
+        #endif
+        itemsRequest += 1
+        let request = itemsRequest
+        let loaded = try await store.service.repoItems(repo, prPages: prPages, issuePages: issuePages)
+        guard request == itemsRequest else { return }
+        (prs, issues) = (loaded.prs, loaded.issues)
+        error = nil
+    }
+
     private func load() async {
         #if DEBUG
         if store.isDemo {
-            prs = (DemoData.pullRequests[.involved] ?? []).filter { $0.repo == repo.fullName }
-            issues = DemoData.issues.filter { $0.repo == repo.fullName }
+            try? await loadItems()
             runs = DemoData.runs.filter { $0.repo == repo.fullName }
             releases = DemoData.releases(in: repo)
             readme = "# \(repo.name)\n\n\(repo.description)\n\n## Getting started\n- Clone the repository\n- Open it in Xcode"
@@ -187,14 +242,10 @@ struct RepoDetailView: View {
         }
         #endif
         do {
-            async let items = store.service.repoItems(repo)
             async let text = store.service.readme(repo)
-            let loaded = try await items
-            prs = loaded.prs
-            issues = loaded.issues
+            try await loadItems()
             // A README failure should not hide the pull requests and issues.
             readme = (try? await text) ?? readme
-            error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }

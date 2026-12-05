@@ -27,7 +27,7 @@ nonisolated private extension Query {
 
 extension GitHubService {
     /// By path. Covers as many files as the file list does.
-    func viewedStates(of item: WorkItem) async throws -> [String: ViewedState] {
+    func viewedStates(of item: WorkItem, pages: Int) async throws -> [String: ViewedState] {
         nonisolated struct Response: Decodable {
             nonisolated struct File: Decodable, Sendable {
                 let path: String
@@ -38,7 +38,7 @@ extension GitHubService {
         }
         var result: [String: ViewedState] = [:]
         var cursor: String?
-        for _ in 0..<3 {
+        for _ in 0..<pages {
             var variables = ["id": item.id]
             if let cursor { variables["cursor"] = cursor }
             let files = try await graphQL(Query.viewedFiles, variables, as: Response.self).node.files

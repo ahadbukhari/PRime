@@ -138,3 +138,29 @@ struct ReviewBadge: View {
     }
 }
 
+
+/// Says that something isn't shown, with a way to load it and, where that helps, to see it on GitHub.
+struct MoreNotice: View {
+    let message: String
+    var action: String?
+    var isLoading = false
+    var load: () -> Void = {}
+    var url: URL?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+            Text(message).fixedSize(horizontal: false, vertical: true)
+            if let action {
+                if isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(action, action: load).buttonStyle(.link)
+                }
+            }
+            if let url { Link("Open on GitHub", destination: url) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+}

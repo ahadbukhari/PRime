@@ -90,18 +90,30 @@ actor GitHubService {
         return Viewer(login: v.login, name: v.name, avatarURL: v.avatarUrl)
     }
 
-    func search(_ query: String) async throws -> [WorkItem] {
-        try await searchPage(query).items
+    /// The first `pages` pages of a search.
+    func search(_ query: String, pages: Int) async throws -> ItemPages {
+        var result = ItemPages()
+        var cursor: String?
+        for _ in 0..<max(1, pages) {
+            let page = try await searchPage(query, after: cursor)
+            result.append(page.items)
+            result.total = page.total
+            cursor = page.next
+            if cursor == nil { break }
+        }
+        result.hasMore = cursor != nil
+        return result
     }
 
     /// Up to 50 results; `next` is the cursor of the following page, if there is one.
-    func searchPage(_ query: String, after cursor: String? = nil) async throws -> (items: [WorkItem], next: String?) {
+    func searchPage(_ query: String, after cursor: String? = nil) async throws
+        -> (items: [WorkItem], next: String?, total: Int) {
         nonisolated struct Response: Decodable { let search: Nodes<ItemDTO> }
         var variables = ["q": query]
         if let cursor { variables["after"] = cursor }
         let found = try await graphQL(Query.search, variables, as: Response.self).search
         let next = found.pageInfo.flatMap { $0.hasNextPage ? $0.endCursor : nil }
-        return (found.items.compactMap(\.model), next)
+        return (found.items.compactMap(\.model), next, found.totalCount ?? 0)
     }
 
     func repositories() async throws -> [Repo] {
@@ -122,7 +134,8 @@ actor GitHubService {
         return result
     }
 
-    func repoItems(_ repo: Repo) async throws -> (prs: [WorkItem], issues: [WorkItem]) {
+    /// A repository's open pull requests and issues, as many pages of 50 of each as asked for.
+    func repoItems(_ repo: Repo, prPages: Int = 1, issuePages: Int = 1) async throws -> (prs: ItemPages, issues: ItemPages) {
         nonisolated struct Response: Decodable {
             nonisolated struct R: Decodable {
                 let pullRequests: Nodes<ItemDTO>
@@ -130,9 +143,31 @@ actor GitHubService {
             }
             let repository: R
         }
-        let r = try await graphQL(Query.repoItems, ["owner": repo.owner, "name": repo.name],
-                                  as: Response.self).repository
-        return (r.pullRequests.items.compactMap(\.model), r.issues.items.compactMap(\.model))
+        var prs = ItemPages(), issues = ItemPages()
+        var prCursor: String?, issueCursor: String?
+        for index in 0..<max(prPages, issuePages, 1) {
+            let wantsPRs = index == 0 || (index < prPages && prCursor != nil)
+            let wantsIssues = index == 0 || (index < issuePages && issueCursor != nil)
+            guard wantsPRs || wantsIssues else { break }
+            var variables = ["owner": repo.owner, "name": repo.name]
+            if let prCursor { variables["prs"] = prCursor }
+            if let issueCursor { variables["issues"] = issueCursor }
+            let r = try await graphQL(Query.repoItems, variables, as: Response.self).repository
+            // The list that isn't being read further comes along anyway, and is ignored.
+            if wantsPRs {
+                prs.append(r.pullRequests.items.compactMap(\.model))
+                prs.total = r.pullRequests.totalCount ?? 0
+                prCursor = r.pullRequests.pageInfo.flatMap { $0.hasNextPage ? $0.endCursor : nil }
+            }
+            if wantsIssues {
+                issues.append(r.issues.items.compactMap(\.model))
+                issues.total = r.issues.totalCount ?? 0
+                issueCursor = r.issues.pageInfo.flatMap { $0.hasNextPage ? $0.endCursor : nil }
+            }
+        }
+        prs.hasMore = prCursor != nil
+        issues.hasMore = issueCursor != nil
+        return (prs, issues)
     }
 
     /// Returns nil when the repository has no README.
@@ -145,27 +180,32 @@ actor GitHubService {
         return String(data: data, encoding: .utf8)
     }
 
-    func detail(for item: WorkItem) async throws -> ItemDetail {
+    func detail(for item: WorkItem, depth: DetailDepth = DetailDepth()) async throws -> ItemDetail {
         nonisolated struct Response: Decodable { let node: DetailNodeDTO }
         let node = try await graphQL(Query.itemDetail, ["id": item.id], as: Response.self).node
         guard let fresh = node.item.model else { throw GitHubError.api("This item is no longer available.") }
-        guard fresh.kind == .pullRequest else { return node.conversation.detail(item: fresh, files: []) }
+        var conversation = node.conversation
+        try await fill(&conversation, to: depth)
+        guard fresh.kind == .pullRequest else { return conversation.detail(item: fresh, files: []) }
         // The diff is worth showing even if the ticks can't be read.
-        async let viewed = try? viewedStates(of: fresh)
-        var detail = node.conversation.detail(item: fresh, files: try await files(for: fresh))
+        async let viewed = try? viewedStates(of: fresh, pages: depth.filePages)
+        let changed = try await files(for: fresh, pages: depth.filePages)
+        var detail = conversation.detail(item: fresh, files: changed.files)
+        detail.canLoadMoreFiles = changed.isFull && depth.filePages < DetailDepth.maxFilePages
         detail.viewed = await viewed
         return detail
     }
 
-    private func files(for item: WorkItem) async throws -> [ChangedFile] {
+    /// `isFull` means the last page asked for was filled, so there may be more.
+    private func files(for item: WorkItem, pages: Int) async throws -> (files: [ChangedFile], isFull: Bool) {
         var result: [ChangedFile] = []
-        for page in 1...3 {
+        for page in 1...pages {
             let data = try await rest("/repos/\(item.repo)/pulls/\(item.number)/files?per_page=100&page=\(page)")
             let batch = try decoder.decode([ChangedFile].self, from: data)
             result += batch
-            if batch.count < 100 { break }
+            if batch.count < 100 { return (result, false) }
         }
-        return result
+        return (result, true)
     }
 
     func projects() async throws -> [Project] {
