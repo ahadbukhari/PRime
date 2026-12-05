@@ -47,6 +47,8 @@ struct MenuSnapshot {
     var viewer: Viewer?
     var lastUpdated: Date?
     var error: String?
+    /// Set while GitHub is refusing requests.
+    var rateLimit: RateLimit?
     var lists: [PRFilter: [WorkItem]] = [:]
     /// How many each list holds on GitHub, where that is more than is loaded.
     var totals: [PRFilter: Int] = [:]
@@ -69,7 +71,7 @@ struct MenuSnapshot {
 extension AppStore {
     var menuSnapshot: MenuSnapshot {
         MenuSnapshot(isSignedIn: isSignedIn, isDemo: isDemo, isLoading: isLoading, viewer: viewer,
-                     lastUpdated: lastUpdated, error: errorMessage, lists: pullRequests,
+                     lastUpdated: lastUpdated, error: errorMessage, rateLimit: rate.limit(), lists: pullRequests,
                      totals: Dictionary(uniqueKeysWithValues: PRFilter.allCases.map { ($0, openCount(.pulls($0))) }))
     }
 

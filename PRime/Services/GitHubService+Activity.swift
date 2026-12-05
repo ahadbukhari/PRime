@@ -35,7 +35,7 @@ extension GitHubService {
     func pollActivity(since lastModified: String?) async throws -> ActivityPoll {
         var request = try makeRequest("/notifications?all=true&per_page=1")
         if let lastModified { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         let http = response as? HTTPURLResponse
         var poll = ActivityPoll()
         poll.lastModified = http?.value(forHTTPHeaderField: "Last-Modified")

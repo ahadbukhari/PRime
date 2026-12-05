@@ -79,14 +79,20 @@ struct MenuPanel: View {
             if !snapshot.isSignedIn {
                 signedOut
             } else if !snapshot.hasData {
-                if let error = snapshot.error, !snapshot.isLoading {
+                if let limit = snapshot.rateLimit {
+                    rateLimited(limit)
+                } else if let error = snapshot.error, !snapshot.isLoading {
                     failure(error)
                 } else {
                     loading
                 }
             } else {
                 switcher
-                if let error = snapshot.error { errorBanner(error) }
+                if let limit = snapshot.rateLimit {
+                    rateLimitBanner(limit)
+                } else if let error = snapshot.error {
+                    errorBanner(error)
+                }
                 list
             }
             footer
@@ -295,6 +301,28 @@ struct MenuPanel: View {
     private func failure(_ error: String) -> some View {
         placeholder(symbol: "wifi.exclamationmark", color: .orange, title: "Couldn’t load pull requests",
                     message: error, button: ("Try Again", actions.refresh))
+    }
+
+    private func rateLimited(_ limit: RateLimit) -> some View {
+        placeholder(symbol: "hourglass", color: .orange, title: "GitHub rate limit reached",
+                    message: "\(limit.reason) PRime will try again \(RateLimit.when(limit.until)).")
+    }
+
+    /// No Retry button: asking before GitHub's time only fails.
+    private func rateLimitBanner(_ limit: RateLimit) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "hourglass").foregroundStyle(.orange)
+            Text("Rate limit reached. Next try \(RateLimit.when(limit.until)).")
+                .lineLimit(2)
+                .help(limit.reason)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.13), in: .rect(cornerRadius: 10))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
     }
 
     private func errorBanner(_ error: String) -> some View {

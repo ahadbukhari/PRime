@@ -33,6 +33,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - Menu bar item and notifications for new pull requests; click a notification to open its pull request or issue, even with the window closed (when signed out, it opens on GitHub)
 - Opens with what you last saw: lists, repositories, projects, runs and the inbox are kept on disk and shown at launch while PRime refreshes them
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
+- Stays within GitHub's rate limits: when GitHub says to wait, PRime shows when it will try again and sends nothing it was told to hold back. Background refreshing slows down while little of your allowance is left
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
 - Follows the macOS light or dark theme, or pick one in Settings
 

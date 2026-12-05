@@ -116,16 +116,13 @@ extension GitHubService {
         var request = try makeRequest(path)
         request.httpMethod = method
         if let body { request.httpBody = try JSONEncoder().encode(body) }
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode == 403 || (http.statusCode == 404 && method == "GET"),
-           http.value(forHTTPHeaderField: "x-ratelimit-remaining") != "0" {
+        // A rate limit is not a permissions problem; `send` has already thrown for one.
+        let (data, response) = try await send(request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 403 || (http.statusCode == 404 && method == "GET") {
             nonisolated struct Message: Decodable { let message: String }
             let reason = (try? decoder.decode(Message.self, from: data))?.message ?? "Error \(http.statusCode)"
-            // A rate-limit reply is not a permissions problem; let GitHub's own message through.
-            if !reason.localizedCaseInsensitiveContains("rate limit") {
-                throw GitHubError.api("GitHub refused access to notifications (\(reason)). "
-                    + "Use a classic token with the repo or notifications scope; fine-grained tokens can't read notifications.")
-            }
+            throw GitHubError.api("GitHub refused access to notifications (\(reason)). "
+                + "Use a classic token with the repo or notifications scope; fine-grained tokens can't read notifications.")
         }
         try validate(response, data)
         return data

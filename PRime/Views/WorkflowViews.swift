@@ -275,19 +275,27 @@ struct RunDetailView: View {
             return
         }
         #endif
+        var limitMessage: String?
         repeat {
             do {
                 run = try await store.service.run(run.id, in: run.repo)
                 jobs = try await store.service.jobs(for: run)
                 store.update(run)
+                if message == limitMessage { message = nil }
+            } catch let limit as RateLimit {
+                if Task.isCancelled { return }
+                limitMessage = limit.localizedDescription
+                show(limit.localizedDescription, failed: true)
             } catch {
                 if Task.isCancelled { return }
                 show(error.localizedDescription, failed: true)
                 break
             }
             isLoading = false
-            guard run.state.isActive else { break }
-            try? await Task.sleep(for: .seconds(10))
+            // After a limit the state shown may be old, or nothing may have been read yet: ask again.
+            let isLimited = await store.service.rateStatus().limit(for: [.core]) != nil
+            guard run.state.isActive || isLimited else { break }
+            await store.pause(for: 10, using: [.core])
         } while !Task.isCancelled
         isLoading = false
     }

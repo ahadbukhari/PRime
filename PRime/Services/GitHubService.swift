@@ -63,16 +63,28 @@ actor GitHubService {
         return decoder
     }()
     private var token = ""
+    /// Goes up with each new token, so that late answers to an old one don't count.
+    private(set) var tokenNumber = 0
+    var rateTracker = RateLimitTracker()
+    var publishedRateStatus = RateStatus()
+    let rateContinuation: AsyncStream<RateStatus>.Continuation
+    /// Each change in where the rate limits stand. For one reader.
+    nonisolated let rateUpdates: AsyncStream<RateStatus>
 
-    init() {
-        let config = URLSessionConfiguration.default
+    init(configuration config: URLSessionConfiguration = .default) {
+        (rateUpdates, rateContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
         session = URLSession(configuration: config)
     }
 
     func setToken(_ token: String) {
+        guard token != self.token else { return }
         self.token = token
+        // Limits belong to the account behind the token.
+        tokenNumber += 1
+        rateTracker = RateLimitTracker()
+        publishRateStatus()
     }
 
     // MARK: - Reads
@@ -211,9 +223,12 @@ actor GitHubService {
         var all = try await graphQL(Query.userProjects, as: UserResponse.self)
             .viewer.projectsV2.items.map(\.model)
         // Organisation access can be restricted (SSO, missing read:org); personal projects still show.
-        if let orgs = try? await graphQL(Query.orgProjects, as: OrgResponse.self) {
+        do {
+            let orgs = try await graphQL(Query.orgProjects, as: OrgResponse.self)
             all += orgs.viewer.organizations.items.flatMap { $0.projectsV2.items.map(\.model) }
-        }
+        } catch let limit as RateLimit {
+            throw limit
+        } catch {}
         return all.sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -314,7 +329,7 @@ actor GitHubService {
         var request = try makeRequest("/graphql")
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(GraphQLPayload(query: query, variables: variables))
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response, data)
 
         let failures = (try? decoder.decode(GraphQLErrors.self, from: data))?.errors ?? []
@@ -341,7 +356,7 @@ actor GitHubService {
         var request = try makeRequest(path)
         request.httpMethod = method
         if let body { request.httpBody = try JSONEncoder().encode(body) }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response, data)
         return data
     }

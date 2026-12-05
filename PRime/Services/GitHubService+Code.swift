@@ -163,7 +163,7 @@ extension GitHubService {
         var request = try makeRequest("/repos/\(location.repo.fullName)/contents/\(escaped(location.path))"
             + "?ref=\(escaped(location.qualifiedRef))")
         request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response, data)
         return data
     }

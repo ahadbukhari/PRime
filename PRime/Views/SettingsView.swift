@@ -84,6 +84,16 @@ private struct GeneralSettings: View {
     @Bindable var store: AppStore
     @AppStorage("appearance") private var appearance = Appearance.system
 
+    private var refreshDetail: String {
+        if let limit = store.rate.limit() {
+            return "Paused by GitHub's rate limit until \(limit.until.formatted(date: .omitted, time: .shortened))."
+        }
+        if let low = store.rate.slowdown(for: [.core, .graphql]) {
+            return "Slowed while little of your GitHub rate limit is left, until it fills \(RateLimit.when(low.reset))."
+        }
+        return "For a full refresh. New notifications are picked up in about a minute."
+    }
+
     var body: some View {
         SettingsSection(title: "Appearance") {
             SettingsRow(symbol: "circle.lefthalf.filled", color: .indigo, title: "Theme") {
@@ -96,7 +106,7 @@ private struct GeneralSettings: View {
         }
         SettingsSection(title: "Sync") {
             SettingsRow(symbol: "arrow.clockwise", color: .blue, title: "Refresh interval",
-                        detail: "For a full refresh. New notifications are picked up in about a minute.") {
+                        detail: refreshDetail) {
                 Picker("Refresh interval", selection: $store.refreshInterval) {
                     Text("1 minute").tag(60)
                     Text("2 minutes").tag(120)
