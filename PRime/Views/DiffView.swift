@@ -562,22 +562,8 @@ private struct DiffCell: View {
 
     private var code: AttributedString {
         guard !line.text.isEmpty else { return " " }
-        guard let spans else { return AttributedString(line.text) }
         // Spans count from after the marker.
-        let characters = Array(line.text)
-        var result = AttributedString()
-        var position = 0
-        for span in spans {
-            let start = span.start + 1, end = start + span.length
-            guard start >= position, end <= characters.count else { continue }
-            result += AttributedString(String(characters[position..<start]))
-            var colored = AttributedString(String(characters[start..<end]))
-            colored.foregroundColor = span.kind.color
-            result += colored
-            position = end
-        }
-        result += AttributedString(String(characters[position...]))
-        return result
+        return AttributedString(code: line.text, spans: spans ?? [], offset: 1)
     }
 
     private func number(_ value: Int?) -> some View {
@@ -586,6 +572,31 @@ private struct DiffCell: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(width: 38, alignment: .trailing)
+    }
+}
+
+extension AttributedString {
+    /// A line of code with its spans coloured. `offset` skips characters the spans don't count, such as a diff's marker.
+    init(code text: String, spans: [SyntaxSpan], offset: Int = 0) {
+        // An empty line still needs its height.
+        guard !text.isEmpty, !spans.isEmpty else {
+            self.init(text.isEmpty ? " " : text)
+            return
+        }
+        let characters = Array(text)
+        var result = AttributedString()
+        var position = 0
+        for span in spans {
+            let start = span.start + offset, end = start + span.length
+            guard start >= position, end <= characters.count else { continue }
+            result += AttributedString(String(characters[position..<start]))
+            var colored = AttributedString(String(characters[start..<end]))
+            colored.foregroundColor = span.kind.color
+            result += colored
+            position = end
+        }
+        result += AttributedString(String(characters[position...]))
+        self = result
     }
 }
 

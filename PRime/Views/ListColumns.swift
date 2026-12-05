@@ -394,7 +394,7 @@ struct RepoListColumn: View {
             LazyVStack(spacing: 2) {
                 ForEach(visible) { repo in
                     Button {
-                        store.repoTab = .pullRequests
+                        store.repoTab = .code
                         store.selected = .repo(repo)
                         store.path = []
                     } label: {

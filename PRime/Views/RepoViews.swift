@@ -44,7 +44,6 @@ struct RepoDetailView: View {
 
     @State private var prs: [WorkItem] = []
     @State private var issues: [WorkItem] = []
-    @State private var readme: String?
     @State private var runs: [WorkflowRun] = []
     @State private var runsError: String?
     @State private var releases: [RepoRelease] = []
@@ -70,37 +69,14 @@ struct RepoDetailView: View {
                             Text(repo.name).font(.system(size: 22, weight: .bold)).textSelection(.enabled)
                             Text(repo.description.isEmpty ? "No description" : repo.description)
                                 .foregroundStyle(.secondary)
+                            facts
                         }
                     }
-                    FieldGroup {
-                        Field(label: "default branch") {
-                            Text(repo.defaultBranch ?? "—").font(.system(size: 13, design: .monospaced))
-                        }
-                        Field(label: "details") {
-                            HStack(spacing: 18) {
-                                if let language = repo.language {
-                                    HStack(spacing: 6) {
-                                        Circle().fill(Color(hex: repo.languageColor ?? "")).frame(width: 9, height: 9)
-                                        Text(language)
-                                    }
-                                }
-                                Label("\(repo.stars)", systemImage: "star.fill")
-                                Label("\(repo.forks)", systemImage: "tuningfork")
-                                Text(repo.isPrivate ? "Private" : "Public").foregroundStyle(.secondary)
-                            }
-                        }
-                        Field(label: "website") {
-                            Link(repo.url.absoluteString, destination: repo.url)
-                        }
+                    // In a narrow pane the counts make way, so that nothing is pushed off the edge.
+                    ViewThatFits(in: .horizontal) {
+                        sections(counted: true)
+                        sections(counted: false)
                     }
-                    Picker("Section", selection: $store.repoTab) {
-                        Text("PRs (\(prs.count))").tag(RepoTab.pullRequests)
-                        Text("Issues (\(issues.count))").tag(RepoTab.issues)
-                        Text("Actions (\(runs.count))").tag(RepoTab.actions)
-                        Text("Releases (\(releases.count))").tag(RepoTab.releases)
-                        Text("README").tag(RepoTab.readme)
-                    }
-                    .segmentedStyle(fill: true)
                     .frame(maxWidth: 560)
                     if let error {
                         Text(error).font(.callout).foregroundStyle(.red)
@@ -124,12 +100,48 @@ struct RepoDetailView: View {
         .task(id: store.lastUpdated) { await load() }
     }
 
+    private func sections(counted: Bool) -> some View {
+        func title(_ name: String, _ count: Int) -> String { counted ? "\(name) (\(count))" : name }
+        return Picker("Section", selection: $store.repoTab) {
+            Text("Code").tag(RepoTab.code)
+            Text(title("PRs", prs.count)).tag(RepoTab.pullRequests)
+            Text(title("Issues", issues.count)).tag(RepoTab.issues)
+            Text(title("Actions", runs.count)).tag(RepoTab.actions)
+            Text(title("Releases", releases.count)).tag(RepoTab.releases)
+        }
+        .segmentedStyle(fill: true)
+    }
+
+    /// Language, stars, forks and visibility on one line, so the files start near the top.
+    private var facts: some View {
+        HStack(spacing: 14) {
+            if let language = repo.language {
+                HStack(spacing: 5) {
+                    Circle().fill(Color(hex: repo.languageColor ?? "")).frame(width: 9, height: 9)
+                    Text(language)
+                }
+            }
+            Label("\(repo.stars)", systemImage: "star.fill").help("Stars")
+            Label("\(repo.forks)", systemImage: "tuningfork").help("Forks")
+            Label(repo.isPrivate ? "Private" : "Public", systemImage: repo.isPrivate ? "lock.fill" : "globe")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.top, 2)
+    }
+
     @ViewBuilder
     private var content: some View {
-        if isLoading {
+        // The files load on their own, without waiting for the other tabs.
+        if store.repoTab == .code {
+            CodeFolderView(location: store.codeRoot(of: repo), store: store)
+        } else if isLoading {
             ProgressView().frame(maxWidth: .infinity)
         } else {
             switch store.repoTab {
+            case .code:
+                EmptyView()
             case .pullRequests:
                 Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
                     .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
@@ -158,14 +170,6 @@ struct RepoDetailView: View {
             case .releases:
                 ReleaseList(repo: repo, releases: releases, runs: runs, error: releasesError, store: store,
                             reload: loadReleases)
-            case .readme:
-                if let readme {
-                    MarkdownView(text: readme)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .card(padding: 20)
-                } else {
-                    Text("No README").foregroundStyle(.secondary)
-                }
             }
         }
     }
@@ -181,19 +185,16 @@ struct RepoDetailView: View {
             issues = DemoData.issues.filter { $0.repo == repo.fullName }
             runs = DemoData.runs.filter { $0.repo == repo.fullName }
             releases = DemoData.releases(in: repo)
-            readme = "# \(repo.name)\n\n\(repo.description)\n\n## Getting started\n- Clone the repository\n- Open it in Xcode"
             isLoading = false
             return
         }
         #endif
         do {
             async let items = store.service.repoItems(repo)
-            async let text = store.service.readme(repo)
             let loaded = try await items
             prs = loaded.prs
             issues = loaded.issues
-            // A README failure should not hide the pull requests and issues.
-            readme = (try? await text) ?? readme
+            store.remember(prs + issues)
             error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }

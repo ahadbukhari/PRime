@@ -135,16 +135,6 @@ actor GitHubService {
         return (r.pullRequests.items.compactMap(\.model), r.issues.items.compactMap(\.model))
     }
 
-    /// Returns nil when the repository has no README.
-    func readme(_ repo: Repo) async throws -> String? {
-        var request = try makeRequest("/repos/\(repo.fullName)/readme")
-        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        if (response as? HTTPURLResponse)?.statusCode == 404 { return nil }
-        try validate(response, data)
-        return String(data: data, encoding: .utf8)
-    }
-
     func detail(for item: WorkItem) async throws -> ItemDetail {
         nonisolated struct Response: Decodable { let node: DetailNodeDTO }
         let node = try await graphQL(Query.itemDetail, ["id": item.id], as: Response.self).node

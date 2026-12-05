@@ -23,7 +23,9 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
 - **Manage pull requests**: request and remove reviewers and teams, edit labels, assignees and the title, mark a draft ready for review, update the branch from its base, and enable or disable auto-merge. Only what the repository and your permissions allow is shown
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
-- **Repositories** with README, open pull requests, issues and workflow runs; create issues
+- **Browse code** as on github.com: a repository opens on its folders and files, with each one's last commit and the folder's README. Switch branches, follow the path back up, and read files with line numbers, syntax colouring, Markdown preview and pictures
+- **Quick open (⌘K)**: jump to any loaded repository, pull request or issue, or search all of GitHub, entirely from the keyboard
+- **Repositories** with open pull requests, issues and workflow runs; create issues
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
@@ -93,7 +95,24 @@ The token is stored in your macOS Keychain and is only sent to `api.github.com`.
 
 ## Demo mode
 
-Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off; "viewed" ticks change on screen only.
+Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off; "viewed" ticks change on screen only. In ⌘K, searching GitHub is imitated; type `ratelimit` or `searcherror` to see how those answers look.
+
+## Quick open
+
+Press ⌘K (or **View → Quick Open…**) and type a name, a title or a number such as `#142` or `website#311`. With nothing typed it lists recent repositories and recently updated items.
+
+| Key | Does |
+| --- | --- |
+| ↑ ↓ | Choose a result |
+| ↩ | Open it; back (⌘[) returns to where you were |
+| ⌘↩ | Open it on GitHub |
+| esc | Close |
+
+"Loaded" means what PRime has in memory: your repositories, the sidebar lists, and anything seen on a repository page, project board or history list. From three characters, PRime also searches all of GitHub once typing pauses. You can use search qualifiers such as `is:pr` or `repo:owner/name`, or name one item as `owner/name#12`. To stay inside GitHub's search limit, PRime sends at most 20 searches a minute, remembers answers for two minutes, and if GitHub asks it to wait, shows a countdown and searches again by itself.
+
+## Browsing code
+
+PRime reads one folder at a time from the default branch or the branch you pick. Last commits are shown for the first 200 entries of a folder. GitHub sends only the beginning of very large text files, and pictures over 5 MB and other binary files open on GitHub instead. Submodules open on GitHub, and links and images with relative addresses in a README aren't followed.
 
 ## Diffs
 

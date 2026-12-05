@@ -83,6 +83,16 @@ nonisolated enum SyntaxHighlighter {
         return result
     }
 
+    /// Colours a whole file, a list of spans for each of its lines.
+    static func colors(forFile lines: [String], path: String) -> [[SyntaxSpan]] {
+        guard let language = language(for: path) else { return [] }
+        var open: SyntaxLanguage.Delimiters?
+        return lines.map { line in
+            guard line.count <= longestLine else { return [] }
+            return scan(Array(line), language, open: &open)
+        }
+    }
+
     /// Colours one line. `open` carries a comment or string that runs on from one line to the next.
     static func scan(_ line: [Character], _ language: SyntaxLanguage,
                      open: inout SyntaxLanguage.Delimiters?) -> [SyntaxSpan] {
