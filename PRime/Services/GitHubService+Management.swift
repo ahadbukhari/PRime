@@ -23,6 +23,12 @@ nonisolated extension Query {
     }
     """
 
+    static let convertToDraft = """
+    mutation($id: ID!) {
+      convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { id } }
+    }
+    """
+
     static let updateBranch = """
     mutation($id: ID!, $head: GitObjectID) {
       updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head}) { pullRequest { id } }
@@ -142,6 +148,10 @@ extension GitHubService {
 
     func markReadyForReview(_ item: WorkItem) async throws {
         try await mutate(Query.markReady, ["id": item.id])
+    }
+
+    func convertToDraft(_ item: WorkItem) async throws {
+        try await mutate(Query.convertToDraft, ["id": item.id])
     }
 
     /// Merges the base branch into the pull request's branch.

@@ -83,3 +83,28 @@ nonisolated struct Workflow: Identifiable, Hashable, Sendable, Decodable {
     let path: String
     let state: String
 }
+
+/// Files a workflow run kept, offered as a zip.
+nonisolated struct WorkflowArtifact: Identifiable, Hashable, Sendable, Decodable {
+    let id: Int
+    let name: String
+    let size_in_bytes: Int64
+    let expired: Bool
+    let expires_at: Date?
+
+    /// A new zip in `directory` named after the artifact, numbered if the name is taken. Whoever wrote the
+    /// workflow chose the name, so nothing in it may lead out of the folder or hide the file.
+    func destination(in directory: URL, exists: (URL) -> Bool) -> URL {
+        let cleaned = String(name.map { "/:\\".contains($0) || $0.isNewline || $0 == "\0" ? "-" : $0 }
+            .drop { $0 == "." || $0.isWhitespace }
+            .prefix(120))
+        let base = cleaned.isEmpty ? "artifact-\(id)" : cleaned
+        var url = directory.appending(path: "\(base).zip")
+        var number = 2
+        while exists(url) {
+            url = directory.appending(path: "\(base) \(number).zip")
+            number += 1
+        }
+        return url
+    }
+}

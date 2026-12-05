@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -83,6 +84,7 @@ private struct SettingsRow<Control: View>: View {
 private struct GeneralSettings: View {
     @Bindable var store: AppStore
     @AppStorage("appearance") private var appearance = Appearance.system
+    @State private var login = LoginItem()
 
     private var refreshDetail: String {
         if let limit = store.rate.limit() {
@@ -103,6 +105,24 @@ private struct GeneralSettings: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
+        }
+        SettingsSection(title: "Startup") {
+            SettingsRow(symbol: "power", color: .green, title: "Open at login", detail: login.detail) {
+                HStack(spacing: 10) {
+                    if login.status == .requiresApproval {
+                        Button("Open Login Items") { login.openSystemSettings() }
+                            .buttonStyle(ActionStyle())
+                    }
+                    Toggle("Open at login", isOn: Binding { login.isOn } set: { login.set($0) })
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+            }
+        }
+        // It can be changed in System Settings while this window is open.
+        .onAppear { login.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            login.refresh()
         }
         SettingsSection(title: "Sync") {
             SettingsRow(symbol: "arrow.clockwise", color: .blue, title: "Refresh interval",
@@ -147,6 +167,11 @@ private struct AccountSettings: View {
                         .buttonStyle(ActionStyle(color: .red))
                 }
                 .padding(14)
+            }
+        }
+        if !DeviceSignIn.appClientID.isEmpty {
+            SettingsSection(title: store.isSignedIn ? "Sign in again" : "Sign in") {
+                BrowserSignInView(store: store).padding(14)
             }
         }
         SettingsSection(title: store.isSignedIn ? "Replace token" : "Connect to GitHub") {

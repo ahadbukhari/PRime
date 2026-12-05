@@ -32,6 +32,31 @@ extension GitHubService {
         return lines.suffix(lastLines).joined(separator: "\n")
     }
 
+    /// One request's worth; a run rarely keeps more.
+    static let artifactLimit = 100
+
+    func artifacts(of run: WorkflowRun) async throws -> [WorkflowArtifact] {
+        nonisolated struct Response: Decodable { let artifacts: [WorkflowArtifact] }
+        let data = try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/artifacts?per_page=\(Self.artifactLimit)")
+        return try decoder.decode(Response.self, from: data).artifacts
+    }
+
+    /// Saves an artifact's zip into `directory` and says where.
+    func download(_ artifact: WorkflowArtifact, in repo: String, to directory: URL) async throws -> URL {
+        let request = try makeRequest("/repos/\(repo)/actions/artifacts/\(artifact.id)/zip")
+        let (file, _) = try await download(request, delegate: DropAuthorizationOnRedirect())
+        let files = FileManager.default
+        defer { try? files.removeItem(at: file) }
+        var destination = artifact.destination(in: directory) { files.fileExists(atPath: $0.path) }
+        try files.moveItem(at: file, to: destination)
+        // As a browser would, so that macOS checks anything run from inside.
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+                                       kLSQuarantineAgentNameKey as String: "PRime"]
+        try? destination.setResourceValues(values)
+        return destination
+    }
+
     func rerun(_ run: WorkflowRun, failedOnly: Bool) async throws {
         try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/\(failedOnly ? "rerun-failed-jobs" : "rerun")",
                        method: "POST")
@@ -52,7 +77,7 @@ extension GitHubService {
     }
 }
 
-/// Log downloads redirect to a pre-signed storage URL; the GitHub token must not travel there.
+/// Log and artifact downloads redirect to a pre-signed storage URL; the GitHub token must not travel there.
 nonisolated private final class DropAuthorizationOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

@@ -7,19 +7,46 @@ extension GitHubService {
     /// Throws `RateLimit` in both cases of refusal; other statuses are left to the caller.
     func send(_ request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws
         -> (Data, URLResponse) {
-        let path = request.url?.path() ?? ""
-        let resource = RateResource(path: path)
-        if let limit = rateTracker.block(for: resource) { throw limit }
+        let resource = try allow(request)
         let sentWith = tokenNumber
         let (data, response) = try await session.data(for: request, delegate: delegate)
+        try note(response, data, for: resource, sentWith: sentWith)
+        return (data, response)
+    }
+
+    /// Like `send`, for answers too large to hold in memory. The caller owns the file.
+    func download(_ request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws
+        -> (URL, URLResponse) {
+        let resource = try allow(request)
+        let sentWith = tokenNumber
+        let (file, response) = try await session.download(for: request, delegate: delegate)
+        // Only a refusal's short explanation is worth reading.
+        let succeeded = (response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
+        let explanation = succeeded ? Data() : (try? Data(contentsOf: file)) ?? Data()
+        do {
+            try note(response, explanation, for: resource, sentWith: sentWith)
+            try validate(response, explanation)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        return (file, response)
+    }
+
+    private func allow(_ request: URLRequest) throws -> RateResource {
+        let resource = RateResource(path: request.url?.path() ?? "")
+        if let limit = rateTracker.block(for: resource) { throw limit }
+        return resource
+    }
+
+    private func note(_ response: URLResponse, _ data: Data, for resource: RateResource, sentWith: Int) throws {
         // An answer to an earlier token says nothing about this one.
-        guard sentWith == tokenNumber, let http = response as? HTTPURLResponse else { return (data, response) }
+        guard sentWith == tokenNumber, let http = response as? HTTPURLResponse else { return }
         let headers = RateHeaders(http)
         let refused = isRefusal(http.statusCode, headers, data, resource: resource)
         let limit = rateTracker.record(headers, for: resource, refused: refused)
         publishRateStatus()
         if let limit { throw limit }
-        return (data, response)
     }
 
     func publishRateStatus() {

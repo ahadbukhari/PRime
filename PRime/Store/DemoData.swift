@@ -182,6 +182,15 @@ enum DemoData {
         (samplePRs + issues).first { $0.repo == notification.repo && $0.number == notification.number }
     }
 
+    static func artifacts(for run: WorkflowRun) -> [WorkflowArtifact] {
+        guard !run.state.isActive else { return [] }
+        return [
+            WorkflowArtifact(id: 1, name: "build-products", size_in_bytes: 18_400_000, expired: false,
+                             expires_at: .now.addingTimeInterval(60 * 86_400)),
+            WorkflowArtifact(id: 2, name: "test-results", size_in_bytes: 240_000, expired: true, expires_at: nil),
+        ]
+    }
+
     static func jobs(for run: WorkflowRun) -> [WorkflowJob] {
         let outcome = run.conclusion
         return [
@@ -377,7 +386,8 @@ enum DemoData {
         let isOpen = item.state == .open
         let autoMerge = isOpen && item.id == "pr311" ? AutoMerge(method: .squash, enabledBy: "hubot") : nil
         return PRManagement(canEditTitle: true, canRequestReviews: isOpen, canAssign: true, canLabel: true,
-                            canMarkReady: isOpen && item.isDraftPR, canUpdateBranch: isOpen && item.id != "pr311",
+                            canMarkReady: isOpen && item.isDraftPR,
+                            canConvertToDraft: isOpen && !item.isDraftPR, canUpdateBranch: isOpen && item.id != "pr311",
                             canEnableAutoMerge: isOpen && !item.isDraftPR && autoMerge == nil,
                             canDisableAutoMerge: autoMerge != nil, autoMerge: autoMerge)
     }

@@ -68,6 +68,7 @@ struct FilesView: View {
     let failed: (String) -> Void
 
     @AppStorage("diffStyle") private var style = DiffStyle.unified
+    @AppStorage("diffIgnoresWhitespace") private var ignoresWhitespace = false
     @AppStorage("fileTreeWidth") private var treeWidth = 230.0
     @State private var width: CGFloat = 800
 
@@ -111,6 +112,11 @@ struct FilesView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            Toggle("Hide Whitespace", isOn: $ignoresWhitespace)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .fixedSize()
+                .help("Show lines that differ only in whitespace as unchanged")
             Picker("Diff layout", selection: $style) {
                 Image(systemName: "rectangle").tag(DiffStyle.unified).help("Unified").accessibilityLabel("Unified")
                 Image(systemName: "rectangle.split.2x1").tag(DiffStyle.split).help("Side by Side")
@@ -137,7 +143,8 @@ struct FilesView: View {
                     // One lazy list of lines, so only what is on screen gets built.
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                         ForEach(model.files) { file in
-                            FileSection(item: item, file: file, style: style, model: model, review: review, failed: failed)
+                            FileSection(item: item, file: file, style: style, ignoresWhitespace: ignoresWhitespace,
+                                        model: model, review: review, failed: failed)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -149,7 +156,7 @@ struct FilesView: View {
                     proxy.scrollTo(path, anchor: .top)
                 }
                 // The other layout has rows of other heights, so go back to the file being read.
-                .onChange(of: style) {
+                .onChange(of: [style == .split, ignoresWhitespace]) {
                     guard let path = model.topFile else { return }
                     Task { proxy.scrollTo(path, anchor: .top) }
                 }
@@ -204,6 +211,7 @@ private struct FileSection: View {
     let item: WorkItem
     let file: ChangedFile
     let style: DiffStyle
+    let ignoresWhitespace: Bool
     let model: FilesModel
     let review: DiffReview
     let failed: (String) -> Void
@@ -293,7 +301,7 @@ private struct FileSection: View {
             .cardSlice(.middle)
             leftovers
         } else if file.patch != nil {
-            if let diff = model.diffs[file.filename], diff.patch == file.patch {
+            if let diff = model.diff(of: file, ignoringWhitespace: ignoresWhitespace) {
                 lines(of: diff)
             } else {
                 ProgressView()
@@ -301,7 +309,9 @@ private struct FileSection: View {
                     .padding(12)
                     .frame(maxWidth: .infinity)
                     .cardSlice(.middle)
-                    .task(id: file.patch) { await model.prepare(file) }
+                    .task(id: [file.patch, ignoresWhitespace ? "-w" : ""]) {
+                        await model.prepare(file, ignoringWhitespace: ignoresWhitespace)
+                    }
             }
         } else {
             Text(file.status == "renamed" && file.additions + file.deletions == 0
@@ -332,10 +342,19 @@ private struct FileSection: View {
         let entries = style == .unified ? unified(shown, placed)
             : split(showsAll || shown.count == diff.lines.count ? diff.splitRows : SplitRow.pairing(shown), placed)
 
+        if diff.hasOnlyWhitespaceChanges {
+            Text("Only whitespace changed in this file.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSlice(.middle)
+        }
         ForEach(entries) { entry in
             switch entry {
             case .line(let line, let isSelected):
-                DiffCell(line: line, spans: diff.colors[line.id], numbers: [line.old, line.new],
+                DiffCell(line: line, spans: diff.colors[line.id], changed: diff.emphasis[line.id],
+                         numbers: [line.old, line.new],
                          isSelected: isSelected, canComment: review.canWrite && line.anchor != nil) {
                     select(line, in: diff, extending: $0)
                 }
@@ -398,7 +417,7 @@ private struct FileSection: View {
     private func splitRow(_ row: SplitRow, selected: ClosedRange<DiffLine.ID>?, diff: PreparedDiff) -> some View {
         switch row {
         case .full(let line):
-            DiffCell(line: line, spans: nil, numbers: [nil], isSelected: false, canComment: false) { _ in }
+            DiffCell(line: line, spans: nil, changed: nil, numbers: [nil], isSelected: false, canComment: false) { _ in }
         case .pair(let left, let right):
             HStack(spacing: 0) {
                 half(left, side: .left, selected: selected, diff: diff)
@@ -414,7 +433,8 @@ private struct FileSection: View {
     private func half(_ line: DiffLine?, side: DiffSide, selected: ClosedRange<DiffLine.ID>?, diff: PreparedDiff) -> some View {
         if let line {
             // A comment on an unchanged line belongs to the new file, so only the right half offers one.
-            DiffCell(line: line, spans: diff.colors[line.id], numbers: [side == .left ? line.old : line.new],
+            DiffCell(line: line, spans: diff.colors[line.id], changed: diff.emphasis[line.id],
+                     numbers: [side == .left ? line.old : line.new],
                      isSelected: selected?.contains(line.id) == true,
                      canComment: review.canWrite && line.anchor?.side == side) {
                 select(line, in: diff, extending: $0)
@@ -534,6 +554,8 @@ private struct Placement {
 private struct DiffCell: View {
     let line: DiffLine
     let spans: [SyntaxSpan]?
+    /// Stretches that differ from the line this one replaced, or was replaced by.
+    let changed: [Range<Int>]?
     let numbers: [Int?]
     let isSelected: Bool
     let canComment: Bool
@@ -577,7 +599,9 @@ private struct DiffCell: View {
     private var code: AttributedString {
         guard !line.text.isEmpty else { return " " }
         // Spans count from after the marker.
-        return AttributedString(code: line.text, spans: spans ?? [], offset: 1)
+        var code = AttributedString(code: line.text, spans: spans ?? [], offset: 1)
+        code.highlight(changed ?? [], offset: 1, color: (line.kind == .deletion ? Color.red : .green).opacity(0.28))
+        return code
     }
 
     private func number(_ value: Int?) -> some View {
@@ -611,6 +635,18 @@ extension AttributedString {
         }
         result += AttributedString(String(characters[position...]))
         self = result
+    }
+}
+
+private extension AttributedString {
+    /// Puts a background behind stretches of characters, counted after the first `offset`.
+    mutating func highlight(_ ranges: [Range<Int>], offset: Int, color: Color) {
+        let count = characters.count
+        for range in ranges where range.upperBound + offset <= count {
+            let start = characters.index(startIndex, offsetBy: range.lowerBound + offset)
+            let end = characters.index(start, offsetBy: range.count)
+            self[start..<end].backgroundColor = color
+        }
     }
 }
 
