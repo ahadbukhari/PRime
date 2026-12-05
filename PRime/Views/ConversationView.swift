@@ -25,12 +25,21 @@ struct CommentActions {
     var resolve: (_ thread: ReviewThread, _ resolved: Bool) -> Void = { _, _ in }
 }
 
+/// Fetching what a long pull request or issue left out.
+struct DetailPaging {
+    var isLoading = false
+    var moreFiles: () -> Void = {}
+    var olderHistory: () -> Void = {}
+    var olderThreads: () -> Void = {}
+}
+
 struct ConversationView: View {
     let item: WorkItem
     let detail: ItemDetail?
     let isLoading: Bool
     let actions: CommentActions
     let editing: ListEditing
+    let paging: DetailPaging
     @AppStorage("conversationFilter") private var filter = ConversationFilter.all
 
     private var opening: ItemComment {
@@ -44,7 +53,9 @@ struct ConversationView: View {
         VStack(alignment: .leading, spacing: 14) {
             if let detail {
                 PeopleCard(detail: detail, editing: editing)
-                if !detail.checks.isEmpty { ChecksCard(checks: detail.checks) }
+                if !detail.checks.isEmpty {
+                    ChecksCard(checks: detail.checks, unloaded: detail.unloadedChecks, url: item.url)
+                }
                 HStack {
                     Text(summary(detail)).font(.callout).foregroundStyle(.secondary)
                     Spacer()
@@ -61,11 +72,22 @@ struct ConversationView: View {
                     CommentCard(comment: opening, itemAuthor: item.author, isDescription: true, hasDate: detail != nil,
                                 actions: actions)
                 }
-                if detail?.isTruncated == true, let url = item.url {
+                if detail?.isTruncated == true {
                     TimelineRow(isLast: false) {
                         EventDot(symbol: "ellipsis", color: .gray)
                     } content: {
-                        Link("Earlier history is on GitHub", destination: url).font(.callout).padding(.top, 5)
+                        MoreNotice(message: "Earlier history isn't loaded.", action: "Load older",
+                                   isLoading: paging.isLoading, load: paging.olderHistory, url: item.url)
+                            .padding(.top, 7)
+                    }
+                }
+                if let missing = detail?.unloadedThreads, missing > 0 {
+                    TimelineRow(isLast: false) {
+                        EventDot(symbol: "text.bubble", color: .gray)
+                    } content: {
+                        MoreNotice(message: "\(counted(missing, "older code thread")) not loaded.", action: "Load older",
+                                   isLoading: paging.isLoading, load: paging.olderThreads, url: item.url)
+                            .padding(.top, 7)
                     }
                 }
                 let blocks = TimelineBlock.group(entries)
@@ -98,7 +120,8 @@ struct ConversationView: View {
         if item.kind == .pullRequest { parts.append("\(commits) commit\(commits == 1 ? "" : "s")") }
         let people = detail.participants.count
         if people > 0 { parts.append("\(people) participant\(people == 1 ? "" : "s")") }
-        return parts.joined(separator: " · ")
+        let isPartial = detail.isTruncated || detail.unloadedThreads > 0
+        return parts.joined(separator: " · ") + (isPartial ? " in what's loaded" : "")
     }
 
     @ViewBuilder
@@ -757,10 +780,15 @@ struct PeopleRow: View {
 
 private struct ChecksCard: View {
     let checks: [Check]
+    /// Checks GitHub has beyond those fetched.
+    let unloaded: Int
+    let url: URL?
     @State private var expanded: Bool
 
-    init(checks: [Check]) {
+    init(checks: [Check], unloaded: Int, url: URL?) {
         self.checks = checks
+        self.unloaded = unloaded
+        self.url = url
         _expanded = State(initialValue: checks.contains { $0.status == .failure })
     }
 
@@ -768,6 +796,10 @@ private struct ChecksCard: View {
     private var running: Int { checks.count { $0.status == .pending } }
 
     private var headline: String {
+        if unloaded > 0 {
+            let state = failed > 0 ? "\(failed) failed" : running > 0 ? "\(running) still running" : "all passed"
+            return "\(checks.count) of \(checks.count + unloaded) checks loaded: \(state)"
+        }
         if failed > 0 { return "\(failed) of \(checks.count) checks failed" }
         if running > 0 { return "\(running) of \(checks.count) checks still running" }
         return checks.count == 1 ? "1 check passed" : "All \(checks.count) checks passed"
@@ -788,6 +820,10 @@ private struct ChecksCard: View {
                         }
                     }
                     .font(.callout)
+                }
+                if unloaded > 0 {
+                    MoreNotice(message: "\(counted(unloaded, "more check")) not shown.",
+                               url: url?.appending(path: "checks"))
                 }
             }
             .padding(.top, 10)

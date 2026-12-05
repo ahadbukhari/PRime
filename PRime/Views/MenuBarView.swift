@@ -172,7 +172,7 @@ struct MenuPanel: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 ForEach(MenuSection.allCases) { candidate in
-                    MenuSectionCard(section: candidate, count: snapshot.items(in: candidate).count,
+                    MenuSectionCard(section: candidate, count: snapshot.count(in: candidate),
                                     isSelected: !showsFailing && section == candidate) {
                         show(candidate)
                     }
@@ -218,6 +218,12 @@ struct MenuPanel: View {
                                 MenuRepoHeader(repo: group.repo, count: group.items.count)
                                 card(group.items)
                             }
+                        }
+                        let loaded = snapshot.items(in: section).count
+                        if !showsFailing && snapshot.count(in: section) > loaded {
+                            Text("\(loaded) of \(snapshot.count(in: section)) shown. Load more in PRime.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.horizontal, 12)

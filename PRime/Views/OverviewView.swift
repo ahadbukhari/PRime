@@ -23,9 +23,9 @@ struct OverviewView: View {
                 HStack(spacing: 0) {
                     stat("Review requests", store.reviewRequestCount, "eye", .blue, .pullRequests(.reviewRequested))
                     statDivider
-                    stat("My open PRs", store.pullRequests[.created]?.count ?? 0, "arrow.triangle.pull", .green, .pullRequests(.created))
+                    stat("My open PRs", store.openCount(.pulls(.created)), "arrow.triangle.pull", .green, .pullRequests(.created))
                     statDivider
-                    stat("Issues", store.issues.count, "smallcircle.filled.circle", .orange, .issues)
+                    stat("Issues", store.openCount(.issues), "smallcircle.filled.circle", .orange, .issues)
                     statDivider
                     stat("Repositories", store.repos.count, "folder", .purple, .repositories)
                     statDivider

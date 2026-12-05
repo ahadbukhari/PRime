@@ -46,17 +46,18 @@ enum RunFilter: String, CaseIterable {
 }
 
 enum RepoTab: String, CaseIterable {
+    case code = "Code"
     case pullRequests = "Pull Requests"
     case issues = "Issues"
     case actions = "Actions"
     case releases = "Releases"
-    case readme = "README"
 }
 
 enum Route: Hashable {
     case item(WorkItem)
     case repo(Repo)
     case run(WorkflowRun)
+    case code(CodeLocation)
     case notification(InboxNotification)
 }
 
@@ -68,7 +69,7 @@ final class AppStore {
         didSet {
             guard selection != oldValue else { return }
             lastSelection[selection.mode] = selection
-            if case .repo = selection { repoTab = .pullRequests }
+            if case .repo = selection { repoTab = .code }
             path = []
             selected = nil
             search = ""
@@ -98,7 +99,7 @@ final class AppStore {
     /// The page last seen in each sidebar area.
     private(set) var lastSelection: [SidebarMode: SidebarSelection] = [.activity: .overview]
     var search = ""
-    var repoTab = RepoTab.pullRequests
+    var repoTab = RepoTab.code
     /// Repository groups the user has folded away.
     var collapsedRepos: Set<String> = []
 
@@ -106,6 +107,7 @@ final class AppStore {
     private(set) var viewer: Viewer?
     private(set) var pullRequests: [PRFilter: [WorkItem]] = [:]
     private(set) var issues: [WorkItem] = []
+    var openPaging: [OpenList: OpenPaging] = [:]
     private(set) var repos: [Repo] = []
     private(set) var projects: [Project] = []
     private(set) var projectsError: String?
@@ -115,6 +117,10 @@ final class AppStore {
     var history: [HistoryKey: PRHistory] = [:]
     /// Line comments not yet sent, by pull request id.
     var reviewDrafts = AppStore.loadReviewDrafts()
+    /// Folders, files and branches read on repositories' Code tabs.
+    var code = CodeBrowser()
+    /// The ⌘K panel and what it remembers.
+    var quickOpen = QuickOpenState()
 
     // Status
     private(set) var isSignedIn = false
@@ -158,7 +164,7 @@ final class AppStore {
         notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
     }
 
-    var reviewRequestCount: Int { pullRequests[.reviewRequested]?.count ?? 0 }
+    var reviewRequestCount: Int { openCount(.pulls(.reviewRequested)) }
 
     // MARK: - Session
 
@@ -248,6 +254,7 @@ final class AppStore {
         viewer = nil
         pullRequests = [:]
         issues = []
+        openPaging = [:]
         repos = []
         projects = []
         projectsError = nil
@@ -261,6 +268,8 @@ final class AppStore {
         inbox = NotificationInbox()
         history = [:]
         reviewDrafts = AppStore.loadReviewDrafts()
+        code = CodeBrowser()
+        quickOpen = QuickOpenState()
         isLoading = false
         selection = .overview
         selected = nil
@@ -300,12 +309,14 @@ final class AppStore {
             }
             guard let login = viewer?.login else { return }
 
-            async let prs = fetchPullRequests(login: login)
-            async let assigned = service.search("is:issue is:open archived:false sort:updated-desc involves:@me")
+            let issuePages = pagesWanted(.issues)
+            let prPages = Dictionary(uniqueKeysWithValues: PRFilter.allCases.map { ($0, pagesWanted(.pulls($0))) })
+            async let prs = fetchPullRequests(login: login, pages: prPages)
+            async let assigned = service.search(OpenList.issues.query(login: login), pages: issuePages)
             let (newPRs, newIssues) = try await (prs, assigned)
             guard session == generation else { return }
-            pullRequests = newPRs
-            issues = newIssues
+            for (filter, result) in newPRs { receive(result, for: .pulls(filter), pages: prPages[filter] ?? 1) }
+            receive(newIssues, for: .issues, pages: issuePages)
             notifyAboutNewPRs()
             await refreshNotifications(session: session)
             guard session == generation else { return }
@@ -371,21 +382,36 @@ final class AppStore {
         }
     }
 
-    private func fetchPullRequests(login: String) async throws -> [PRFilter: [WorkItem]] {
+    func setItems(_ items: [WorkItem], for list: OpenList) {
+        switch list {
+        case .pulls(let filter): pullRequests[filter] = items
+        case .issues: issues = items
+        }
+    }
+
+    /// Marks pull requests as already seen, so that they are not announced.
+    func remember(_ items: [WorkItem], in list: OpenList) {
+        guard list == .pulls(.reviewRequested) || list == .pulls(.myRepos) else { return }
+        knownPRs?.formUnion(items.map(\.id))
+    }
+
+    private func fetchPullRequests(login: String, pages: [PRFilter: Int]) async throws -> [PRFilter: ItemPages] {
         let service = service
-        return try await withThrowingTaskGroup(of: (PRFilter, [WorkItem]).self) { group in
+        return try await withThrowingTaskGroup(of: (PRFilter, ItemPages).self) { group in
             for filter in PRFilter.allCases {
                 let query = filter.searchQuery(login: login)
-                group.addTask { (filter, try await service.search(query)) }
+                let count = pages[filter] ?? 1
+                group.addTask { (filter, try await service.search(query, pages: count)) }
             }
-            var result: [PRFilter: [WorkItem]] = [:]
+            var result: [PRFilter: ItemPages] = [:]
             for try await (filter, items) in group { result[filter] = items }
             return result
         }
     }
 
     private func notifyAboutNewPRs() {
-        let watched = (pullRequests[.reviewRequested] ?? []) + (pullRequests[.myRepos] ?? [])
+        // Only the first page of each: what "Load more" brought in is old, not new.
+        let watched = [PRFilter.reviewRequested, .myRepos].flatMap { (pullRequests[$0] ?? []).prefix(50) }
         if let knownPRs, notificationsEnabled {
             var seen = knownPRs
             let fresh = watched.filter {
@@ -409,7 +435,7 @@ final class AppStore {
     }
 
     func open(_ route: Route) {
-        if case .repo = route { repoTab = .pullRequests }
+        if case .repo = route { repoTab = .code }
         path.append(route)
     }
 
@@ -423,6 +449,7 @@ final class AppStore {
         repos = DemoData.repos
         projects = DemoData.projects
         runs = DemoData.runs
+        openPaging = DemoData.openPaging
         inbox.items = DemoData.notifications
         inbox.isLoaded = true
         reviewDrafts = [:]

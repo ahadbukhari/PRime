@@ -71,7 +71,7 @@ nonisolated struct ThreadDTO: Decodable, Sendable {
     let viewerCanReply: Bool?
     let viewerCanResolve: Bool?
     let viewerCanUnresolve: Bool?
-    let comments: Nodes<CommentDTO>
+    var comments: Nodes<CommentDTO>
 
     var model: ReviewThread? {
         let items = comments.items
@@ -196,13 +196,28 @@ nonisolated struct TimelineNodeDTO: Decodable, Sendable {
     }
 }
 
+/// A list read from its newest end, one page at a time.
+nonisolated struct Backlog<T: Decodable & Sendable>: Decodable, Sendable {
+    nonisolated struct Page: Decodable, Sendable {
+        let hasPreviousPage: Bool
+        let startCursor: String?
+    }
+    let totalCount: Int?
+    var pageInfo: Page?
+    var nodes: [T?]?
+
+    var items: [T] { nodes?.compactMap { $0 } ?? [] }
+    /// Where the next older page ends, if there is one.
+    var earlier: String? { pageInfo.flatMap { $0.hasPreviousPage ? $0.startCursor : nil } }
+
+    mutating func prepend(_ older: Backlog) {
+        nodes = (older.nodes ?? []) + (nodes ?? [])
+        pageInfo = older.pageInfo
+    }
+}
+
 /// The parts of a detail query that lists don't ask for.
 nonisolated struct ConversationDTO: Decodable, Sendable {
-    nonisolated struct Timeline: Decodable, Sendable {
-        nonisolated struct Page: Decodable, Sendable { let hasPreviousPage: Bool }
-        let pageInfo: Page?
-        let nodes: [TimelineNodeDTO?]?
-    }
     nonisolated struct Request: Decodable, Sendable { let requestedReviewer: NamedDTO? }
     nonisolated struct Review: Decodable, Sendable {
         let author: NamedDTO?
@@ -250,8 +265,9 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
     let author: ActorDTO?
     let authorAssociation: String?
     let reactionGroups: [ReactionGroupDTO]?
-    let timelineItems: Timeline?
-    let reviewThreads: Nodes<ThreadDTO>?
+    var timelineItems: Backlog<TimelineNodeDTO>?
+    var reviewThreads: Backlog<ThreadDTO>?
+    let changedFiles: Int?
     let reviewRequests: Nodes<Request>?
     let latestReviews: Nodes<Review>?
     let assignees: Nodes<ActorDTO>?
@@ -301,7 +317,7 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
     }
 
     var entries: [TimelineEntry] {
-        let nodes = timelineItems?.nodes?.compactMap { $0 } ?? []
+        let nodes = timelineItems?.items ?? []
         let reviews = Set(nodes.filter { $0.typename == "PullRequestReview" && $0.state != "PENDING" }.compactMap(\.id))
         var threads: [String: [ReviewThread]] = [:]
         var loose: [TimelineEntry] = []
@@ -337,13 +353,20 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
         let opening = ItemComment(id: id, author: item.author, avatar: item.authorAvatar, body: item.body,
                                   createdAt: createdAt ?? item.updatedAt, association: authorAssociation,
                                   url: url, reactions: reactionGroups?.models ?? [])
-        let checks = checkCommits?.items.first?.commit.statusCheckRollup?.contexts?.items.compactMap(\.model) ?? []
-        return ItemDetail(item: item, timeline: entries, files: files, opening: opening, reviewers: reviewers,
+        let contexts = checkCommits?.items.first?.commit.statusCheckRollup?.contexts
+        let checks = contexts?.items.compactMap(\.model) ?? []
+        var detail = ItemDetail(item: item, timeline: entries, files: files, opening: opening, reviewers: reviewers,
                           assignees: assignees?.items.map { Person(login: $0.login, avatar: $0.avatarUrl) } ?? [],
                           participants: participants?.items.map { Person(login: $0.login, avatar: $0.avatarUrl) } ?? [],
                           checks: checks.sorted { Self.rank($0.status) < Self.rank($1.status) },
                           milestone: milestone?.title, management: management(of: item),
                           isTruncated: timelineItems?.pageInfo?.hasPreviousPage ?? false)
+        detail.totalFiles = max(changedFiles ?? 0, files.count)
+        if reviewThreads?.earlier != nil {
+            detail.unloadedThreads = max(0, (reviewThreads?.totalCount ?? 0) - (reviewThreads?.nodes?.count ?? 0))
+        }
+        detail.unloadedChecks = max(0, (contexts?.totalCount ?? 0) - (contexts?.nodes?.count ?? 0))
+        return detail
     }
 
     /// Failures first, then what is still running.
@@ -415,6 +438,82 @@ nonisolated extension Query {
     milestone { title }
     """
 
+    /// `before` is empty for the newest page, or an argument naming where an older one ends.
+    private static func reviewThreads(_ before: String = "") -> String {
+        """
+        reviewThreads(last: 50\(before)) { totalCount pageInfo { hasPreviousPage startCursor } nodes {
+          id path line originalLine isResolved isOutdated diffSide
+          viewerCanReply viewerCanResolve viewerCanUnresolve
+          comments(first: 30) { pageInfo { hasNextPage endCursor } nodes { \(threadComment) } }
+        } }
+        """
+    }
+
+    private static let threadComment = """
+    id body createdAt url diffHunk authorAssociation author { \(actor) } \(reactions)
+    pullRequestReview { id }
+    """
+
+    private static func pullRequestTimeline(_ before: String = "") -> String {
+        """
+        timelineItems(last: 100\(before), itemTypes: [\(sharedTypes), PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW,
+                      MERGED_EVENT, REVIEW_REQUESTED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT,
+                      READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {
+          pageInfo { hasPreviousPage startCursor }
+          nodes {
+            __typename
+            \(sharedTimeline)
+            ... on PullRequestReview { id body state createdAt url authorAssociation author { \(actor) } \(reactions) }
+            ... on PullRequestCommit { id commit {
+              abbreviatedOid messageHeadline committedDate url statusCheckRollup { state }
+              author { name avatarUrl user { \(actor) } }
+            } }
+            ... on MergedEvent { id createdAt actor { \(actor) } mergeRefName mergeCommit: commit { abbreviatedOid } }
+            ... on ReviewRequestedEvent { id createdAt actor { \(actor) } requestedReviewer { \(reviewerFields) } }
+            ... on HeadRefForcePushedEvent {
+              id createdAt actor { \(actor) } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid }
+            }
+            ... on ReadyForReviewEvent { id createdAt actor { \(actor) } }
+            ... on ConvertToDraftEvent { id createdAt actor { \(actor) } }
+          }
+        }
+        """
+    }
+
+    private static func issueTimeline(_ before: String = "") -> String {
+        """
+        timelineItems(last: 100\(before), itemTypes: [\(sharedTypes)]) {
+          pageInfo { hasPreviousPage startCursor }
+          nodes { __typename \(sharedTimeline) }
+        }
+        """
+    }
+
+    static let earlierTimeline = """
+    query($id: ID!, $before: String!) {
+      node(id: $id) {
+        ... on PullRequest { \(pullRequestTimeline(", before: $before")) }
+        ... on Issue { \(issueTimeline(", before: $before")) }
+      }
+    }
+    """
+
+    static let earlierThreads = """
+    query($id: ID!, $before: String!) {
+      node(id: $id) { ... on PullRequest { \(reviewThreads(", before: $before")) } }
+    }
+    """
+
+    static let laterReplies = """
+    query($id: ID!, $after: String!) {
+      node(id: $id) {
+        ... on PullRequestReviewThread { comments(first: 100, after: $after) {
+          pageInfo { hasNextPage endCursor } nodes { \(threadComment) }
+        } }
+      }
+    }
+    """
+
     static let itemDetail = """
     query($id: ID!) {
       node(id: $id) {
@@ -430,50 +529,21 @@ nonisolated extension Query {
           viewerCanEnableAutoMerge viewerCanDisableAutoMerge
           autoMergeRequest { mergeMethod enabledBy { login } }
           commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
-          checkCommits: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 60) { nodes {
+          checkCommits: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 60) { totalCount nodes {
             ... on CheckRun { id name status conclusion detailsUrl }
             ... on StatusContext { id context state targetUrl }
           } } } } } }
           reviewRequests(first: 20) { nodes { requestedReviewer { \(reviewerFields) } } }
           latestReviews(first: 30) { nodes { state author { __typename \(actor) } } }
-          reviewThreads(last: 50) { nodes {
-            id path line originalLine isResolved isOutdated diffSide
-            viewerCanReply viewerCanResolve viewerCanUnresolve
-            comments(first: 30) { nodes {
-              id body createdAt url diffHunk authorAssociation author { \(actor) } \(reactions)
-              pullRequestReview { id }
-            } }
-          } }
-          timelineItems(last: 100, itemTypes: [\(sharedTypes), PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW,
-                        MERGED_EVENT, REVIEW_REQUESTED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT,
-                        READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {
-            pageInfo { hasPreviousPage }
-            nodes {
-              __typename
-              \(sharedTimeline)
-              ... on PullRequestReview { id body state createdAt url authorAssociation author { \(actor) } \(reactions) }
-              ... on PullRequestCommit { id commit {
-                abbreviatedOid messageHeadline committedDate url statusCheckRollup { state }
-                author { name avatarUrl user { \(actor) } }
-              } }
-              ... on MergedEvent { id createdAt actor { \(actor) } mergeRefName mergeCommit: commit { abbreviatedOid } }
-              ... on ReviewRequestedEvent { id createdAt actor { \(actor) } requestedReviewer { \(reviewerFields) } }
-              ... on HeadRefForcePushedEvent {
-                id createdAt actor { \(actor) } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid }
-              }
-              ... on ReadyForReviewEvent { id createdAt actor { \(actor) } }
-              ... on ConvertToDraftEvent { id createdAt actor { \(actor) } }
-            }
-          }
+          changedFiles
+          \(reviewThreads())
+          \(pullRequestTimeline())
         }
         ... on Issue {
           \(sharedDetail)
           issueState: state
           repository { nameWithOwner }
-          timelineItems(last: 100, itemTypes: [\(sharedTypes)]) {
-            pageInfo { hasPreviousPage }
-            nodes { __typename \(sharedTimeline) }
-          }
+          \(issueTimeline())
         }
       }
     }
@@ -507,6 +577,54 @@ nonisolated extension Query {
 // MARK: - Calls
 
 extension GitHubService {
+    /// Adds as many older pages of history and code threads as `depth` asks for, and every reply of the threads.
+    func fill(_ conversation: inout ConversationDTO, to depth: DetailDepth) async throws {
+        nonisolated struct Response: Decodable {
+            nonisolated struct Node: Decodable {
+                let timelineItems: Backlog<TimelineNodeDTO>?
+                let reviewThreads: Backlog<ThreadDTO>?
+            }
+            let node: Node
+        }
+        let id = conversation.id
+        for _ in 1..<max(1, depth.timelinePages) {
+            guard let cursor = conversation.timelineItems?.earlier,
+                  let older = try await graphQL(Query.earlierTimeline, ["id": id, "before": cursor],
+                                                as: Response.self).node.timelineItems else { break }
+            conversation.timelineItems?.prepend(older)
+        }
+        for _ in 1..<max(1, depth.threadPages) {
+            guard let cursor = conversation.reviewThreads?.earlier,
+                  let older = try await graphQL(Query.earlierThreads, ["id": id, "before": cursor],
+                                                as: Response.self).node.reviewThreads else { break }
+            conversation.reviewThreads?.prepend(older)
+        }
+        guard var threads = conversation.reviewThreads?.nodes else { return }
+        for index in threads.indices {
+            guard var thread = threads[index] else { continue }
+            thread.comments = try await allReplies(of: thread)
+            threads[index] = thread
+        }
+        conversation.reviewThreads?.nodes = threads
+    }
+
+    /// A thread arrives with its first 30 comments; long ones are read to the end.
+    private func allReplies(of thread: ThreadDTO) async throws -> Nodes<CommentDTO> {
+        nonisolated struct Response: Decodable {
+            nonisolated struct Node: Decodable { let comments: Nodes<CommentDTO> }
+            let node: Node
+        }
+        var comments = thread.comments.nodes ?? []
+        var info = thread.comments.pageInfo
+        while let page = info, page.hasNextPage, let cursor = page.endCursor {
+            let next = try await graphQL(Query.laterReplies, ["id": thread.id, "after": cursor],
+                                         as: Response.self).node.comments
+            comments += next.nodes ?? []
+            info = next.pageInfo
+        }
+        return Nodes(nodes: comments, totalCount: nil, pageInfo: info)
+    }
+
     func setReaction(_ content: String, on subjectID: String, added: Bool) async throws {
         nonisolated struct Ignored: Decodable {}
         _ = try await graphQL(added ? Query.addReaction : Query.removeReaction,

@@ -48,6 +48,8 @@ struct MenuSnapshot {
     var lastUpdated: Date?
     var error: String?
     var lists: [PRFilter: [WorkItem]] = [:]
+    /// How many each list holds on GitHub, where that is more than is loaded.
+    var totals: [PRFilter: Int] = [:]
 
     func items(in section: MenuSection) -> [WorkItem] { lists[section.filter] ?? [] }
 
@@ -58,14 +60,17 @@ struct MenuSnapshot {
             .filter { $0.ciStatus == .failure && seen.insert($0.id).inserted }
     }
 
-    var reviewCount: Int { items(in: .review).count }
+    func count(in section: MenuSection) -> Int { max(totals[section.filter] ?? 0, items(in: section).count) }
+
+    var reviewCount: Int { count(in: .review) }
     var hasData: Bool { lastUpdated != nil }
 }
 
 extension AppStore {
     var menuSnapshot: MenuSnapshot {
         MenuSnapshot(isSignedIn: isSignedIn, isDemo: isDemo, isLoading: isLoading, viewer: viewer,
-                     lastUpdated: lastUpdated, error: errorMessage, lists: pullRequests)
+                     lastUpdated: lastUpdated, error: errorMessage, lists: pullRequests,
+                     totals: Dictionary(uniqueKeysWithValues: PRFilter.allCases.map { ($0, openCount(.pulls($0))) }))
     }
 
     /// Points the main window at a pull request, in the list it was picked from.

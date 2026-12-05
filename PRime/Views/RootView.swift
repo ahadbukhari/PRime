@@ -56,6 +56,9 @@ struct RootView: View {
                     .accessibilityHidden(true)
                 }
             }
+            .overlay {
+                if store.quickOpen.isShown { QuickOpenPanel(store: store) }
+            }
             .onChange(of: store.location) { old, new in store.navigation.record(from: old, to: new) }
             .onChange(of: store.isDetailExpanded) { _, expanded in
                 if expanded {
@@ -83,6 +86,7 @@ struct RootView: View {
 
     private var currentRepo: Repo? {
         if case .repo(let repo) = store.path.last ?? store.selected { return repo }
+        if case .code(let location) = store.path.last { return location.repo }
         if case .repo(let repo) = store.selection { return repo }
         return nil
     }
@@ -122,9 +126,15 @@ struct RootView: View {
         }
     }
 
+    /// The list column reaches the top of the window, leaving the header to the detail pane. With the
+    /// sidebar hidden, the window and sidebar buttons need that corner, so the list stays below them.
+    private var listReachesTop: Bool { hasListColumn && columns != .detailOnly }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
+        // Without a title to push them, this keeps the header's contents over the detail pane.
+        if hasListColumn { ToolbarSpacer(.flexible) }
+        ToolbarItemGroup(placement: listReachesTop ? .primaryAction : .navigation) {
             Button("Back", systemImage: "chevron.left") { store.goBack() }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(!store.canGoBack)
@@ -134,8 +144,7 @@ struct RootView: View {
                 .disabled(!store.canGoForward)
                 .help("Forward (⌘])")
         }
-        // Without a title to push them, this keeps the buttons and search at the trailing edge.
-        if hasListColumn { ToolbarSpacer(.flexible) }
+        if listReachesTop { ToolbarSpacer(.fixed, placement: .primaryAction) }
         ToolbarItem(placement: .primaryAction) {
             Button {
                 Task { await store.refresh() }
@@ -166,8 +175,27 @@ struct RootView: View {
         ToolbarItem(placement: .primaryAction) {
             SearchField(text: $store.search, prompt: searchPrompt, isFocused: $searchFocused)
                 // Always open: it takes what the title and buttons leave, within sensible limits.
-                .frame(width: min(max(detailWidth - 520, 200), 440))
+                .frame(width: searchWidth)
+                // The toolbar keeps an item's first size, so a new width needs a new item.
+                .id(searchWidth)
         }
+    }
+
+    private var searchWidth: Double {
+        guard listReachesTop, !store.isDetailExpanded else { return min(max(detailWidth - 520, 200), 440) }
+        // Only the detail pane's share of the header is free.
+        let pane = detailWidth - listColumnWidth(in: detailWidth)
+        return min(max(pane - 300, 130), 440)
+    }
+
+    /// Always leave the detail pane enough room to stay usable.
+    private func listRange(in width: Double) -> ClosedRange<Double> {
+        300...max(300, min(600, width - 420))
+    }
+
+    private func listColumnWidth(in width: Double) -> Double {
+        let range = listRange(in: width)
+        return min(max(listWidth, range.lowerBound), range.upperBound)
     }
 
     @ViewBuilder
@@ -200,17 +228,21 @@ struct RootView: View {
     /// List column on the left, detail pane on the right.
     private func split(@ViewBuilder list: @escaping () -> some View) -> some View {
         GeometryReader { proxy in
-            // Always leave the detail pane enough room to stay usable.
-            let range: ClosedRange<Double> = 300...max(300, min(600, Double(proxy.size.width) - 420))
+            let range = listRange(in: proxy.size.width)
             let expanded = store.isDetailExpanded
             HStack(spacing: 0) {
                 // Folded to nothing rather than removed, so the list keeps its place.
                 list()
-                    .frame(width: expanded ? 0 : min(max(listWidth, range.lowerBound), range.upperBound))
+                    .environment(\.listReachesTop, listReachesTop)
+                    .frame(width: expanded ? 0 : listColumnWidth(in: proxy.size.width))
                     .clipped()
+                    .ignoresSafeArea(.container, edges: listReachesTop ? .top : [])
                     .disabled(expanded)
                     .accessibilityHidden(expanded)
-                if !expanded { ResizeHandle(width: $listWidth, range: range) }
+                if !expanded {
+                    ResizeHandle(width: $listWidth, range: range)
+                        .ignoresSafeArea(.container, edges: listReachesTop ? .top : [])
+                }
                 Group {
                     if let route = store.path.last ?? store.selected {
                         destination(route)
@@ -238,6 +270,7 @@ struct RootView: View {
         case .item(let item): ItemDetailView(item: item, store: store).id(item.id)
         case .repo(let repo): RepoDetailView(repo: repo, store: store).id(repo.id)
         case .run(let run): RunDetailView(run: run, store: store).id(run.id)
+        case .code(let location): CodeBrowserView(location: location, store: store).id(location)
         case .notification(let notification):
             NotificationDetailView(notification: notification, store: store).id(notification.id)
         }

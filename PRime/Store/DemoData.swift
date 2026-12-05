@@ -90,6 +90,19 @@ enum DemoData {
         issue(9, "Write onboarding documentation", "acme/website", label: "documentation", color: "0075ca")
     ]
 
+    /// Two sample lists have one more entry than arrived at first, to show "Load more".
+    static let openPaging: [OpenList: OpenPaging] = [
+        .issues: OpenPaging(total: issues.count + 1, hasMore: true),
+        .pulls(.reviewRequested): OpenPaging(total: 3, hasMore: true)
+    ]
+
+    static func more(_ list: OpenList) -> [WorkItem] {
+        switch list {
+        case .issues: [issue(3, "Remember the window size", "octocat/pulse", label: "enhancement", color: "a2eeef")]
+        case .pulls: [samplePRs[2]]
+        }
+    }
+
     private static func repo(_ name: String, _ text: String, _ language: String, _ color: String,
                              prs: Int, issues: Int, stars: Int, isPrivate: Bool, hours: Double) -> Repo {
         Repo(id: name, fullName: name, description: text, url: URL(string: "https://github.com/\(name)")!,
@@ -271,7 +284,7 @@ enum DemoData {
         ]
     }()
 
-    static func detail(for item: WorkItem) -> ItemDetail {
+    static func detail(for item: WorkItem, depth: DetailDepth = DetailDepth()) -> ItemDetail {
         let author = Person(login: item.author)
         let me = Person(login: viewer.login)
         let reviewer = Person(login: "monalisa")
@@ -331,7 +344,32 @@ enum DemoData {
                              Check(id: "ch2", name: "test", status: item.ciStatus == .failure ? .failure : .success,
                                    outcome: item.ciStatus == .failure ? "Failure" : "Success")]
         }
+        if item.id == "pr87" { truncate(&detail, to: depth) }
         return detail
+    }
+
+    /// One sample pull request is too long to arrive at once, to show how the rest is asked for.
+    private static func truncate(_ detail: inout ItemDetail, to depth: DetailDepth) {
+        let later = ["Sources/Later/Queue.swift", "Sources/Later/Retry.swift"].map {
+            ChangedFile(filename: $0, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+// More")
+        }
+        detail.totalFiles = detail.files.count + later.count
+        if depth.filePages > 3 { detail.files += later } else { detail.canLoadMoreFiles = true }
+        if depth.timelinePages > 1 {
+            detail.timeline.insert(.event(TimelineEvent(id: "old", kind: .convertedToDraft,
+                                                        actor: Person(login: "hubot"), date: ago(200))), at: 0)
+        } else {
+            detail.isTruncated = true
+        }
+        if depth.threadPages > 1 {
+            let comment = ItemComment(id: "t0a", author: "monalisa", avatar: nil, body: "An older question.",
+                                      createdAt: ago(150))
+            detail.timeline.insert(.thread(ReviewThread(id: "t0", path: "README.md", line: 2, comments: [comment])), at: 0)
+            detail.timeline.sort { $0.date < $1.date }
+        } else {
+            detail.unloadedThreads = 1
+        }
+        detail.unloadedChecks = 3
     }
 
     /// The sample viewer can write to every sample repository.

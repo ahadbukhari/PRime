@@ -49,12 +49,12 @@ struct SidebarView: View {
         Section {
             row("Overview", "square.grid.2x2.fill", .indigo, .overview)
             row("Inbox", "tray.fill", .red, .notifications, count: store.unreadNotificationCount)
-            row("Issues", "smallcircle.filled.circle", .green, .issues, count: store.issues.count)
+            row("Issues", "smallcircle.filled.circle", .green, .issues, count: store.openCount(.issues))
         }
         Section("Pull Requests", isExpanded: $showPullRequests) {
             ForEach(PRFilter.allCases) { filter in
                 row(filter.rawValue, "\(filter.icon).fill", color(filter), .pullRequests(filter),
-                    count: store.pullRequests[filter]?.count ?? 0)
+                    count: store.openCount(.pulls(filter)))
             }
         }
     }

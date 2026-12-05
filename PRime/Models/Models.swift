@@ -183,6 +183,23 @@ nonisolated enum MergeMethod: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The pages of a list loaded so far, and whether GitHub has more.
+nonisolated struct ItemPages: Sendable {
+    var items: [WorkItem] = []
+    /// How many there are in all, loaded or not.
+    var total = 0
+    var hasMore = false
+
+    /// Adds a page, leaving out anything that moved between pages while they were read.
+    mutating func append(_ page: [WorkItem]) {
+        let known = Set(items.map(\.id))
+        items += page.filter { !known.contains($0.id) }
+    }
+
+    /// The number to show: GitHub's while there is more to load.
+    var count: Int { hasMore ? max(total, items.count) : items.count }
+}
+
 // MARK: - Repositories
 
 nonisolated struct Repo: Identifiable, Hashable, Sendable {

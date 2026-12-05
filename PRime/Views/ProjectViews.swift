@@ -203,11 +203,14 @@ struct ProjectBoardView: View {
         #if DEBUG
         if store.isDemo {
             if board == nil { board = DemoData.board(for: project) }
+            store.remember(board?.cards.map(\.item) ?? [])
             return
         }
         #endif
         do {
-            board = try await store.service.board(for: project)
+            let loaded = try await store.service.board(for: project)
+            board = loaded
+            store.remember(loaded.cards.map(\.item))
             error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }

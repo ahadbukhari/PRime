@@ -38,6 +38,7 @@ struct PRimeApp: App {
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1280, height: 800)
         .commands {
+            QuickOpenCommands(store: store)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkFromMenu() }
                     .disabled(updater.isBusy)
@@ -59,5 +60,24 @@ struct PRimeApp: App {
                 .handlesAlertClicks(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// ⌘K from anywhere in the app, bringing the main window forward first.
+private struct QuickOpenCommands: Commands {
+    let store: AppStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Quick Open…") {
+                // A sheet has the window to itself.
+                guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+                showMainWindow(openWindow)
+                store.toggleQuickOpen()
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .disabled(!store.isSignedIn)
+        }
     }
 }

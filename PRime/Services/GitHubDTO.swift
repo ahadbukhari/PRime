@@ -183,7 +183,7 @@ nonisolated enum Query {
     """
 
     /// For selections on a union that may contain either kind.
-    private static let itemFields = """
+    static let itemFields = """
     ... on PullRequest { \(pullRequestFields) }
     ... on Issue { \(issueFields) }
     """
@@ -201,10 +201,19 @@ nonisolated enum Query {
     static let search = """
     query($q: String!, $after: String) {
       search(query: $q, type: ISSUE, first: 50, after: $after) {
+        totalCount: issueCount
         pageInfo { hasNextPage endCursor }
         nodes { \(itemFields) }
       }
     }
+    """
+
+    static let repoFields = """
+    id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
+    pullRequests(states: OPEN) { totalCount }
+    issues(states: OPEN) { totalCount }
+    primaryLanguage { name color }
+    defaultBranchRef { name }
     """
 
     static let repositories = """
@@ -215,23 +224,21 @@ nonisolated enum Query {
                      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
                      orderBy: {field: PUSHED_AT, direction: DESC}) {
           pageInfo { hasNextPage endCursor }
-          nodes {
-            id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
-            pullRequests(states: OPEN) { totalCount }
-            issues(states: OPEN) { totalCount }
-            primaryLanguage { name color }
-            defaultBranchRef { name }
-          }
+          nodes { \(repoFields) }
         }
       }
     }
     """
 
     static let repoItems = """
-    query($owner: String!, $name: String!) {
+    query($owner: String!, $name: String!, $prs: String, $issues: String) {
       repository(owner: $owner, name: $name) {
-        pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(pullRequestFields) } }
-        issues(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { \(issueFields) } }
+        pullRequests(first: 50, after: $prs, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount pageInfo { hasNextPage endCursor } nodes { \(pullRequestFields) }
+        }
+        issues(first: 50, after: $issues, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount pageInfo { hasNextPage endCursor } nodes { \(issueFields) }
+        }
       }
     }
     """

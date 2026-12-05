@@ -15,6 +15,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Review in the app**: description, diffs and a full conversation timeline with commits, events, inline code threads, reviewers and checks; comment with a Markdown preview, quote, react, approve, request changes, close and reopen
 - **Read diffs**: unified or side by side, with syntax highlighting for common languages, a file tree with a filter, and the whole window for the diff when you want it. Long diffs are built only as they scroll into view, and large or generated files wait for **Load Diff**
 - **Track what you've viewed**: tick files off as you go; the ticks are the same ones GitHub shows, and a file changed since you viewed it says so
+- **Nothing cut off in silence**: long pull requests and lists say what isn't loaded yet. Load more open pull requests and issues (50 at a time, up to 500), changed files (300 at a time; GitHub lists up to 3,000), older conversation history and older code threads. Diffs over 600 lines have **Show more lines**, and where PRime can't load the rest, such as checks beyond the first 60, it says so and links to GitHub
 - **Comment on code**: comment on a line or range of the diff, post it at once or collect several into one review with a verdict; reply to threads and resolve them. Pending comments are kept until you submit or discard them
 - **Sidebar in three areas** (Activity, Code, Projects buttons at its top; ⌘1–⌘3) with direct links to recent repositories and failing or running workflows, plus back and forward (⌘[ and ⌘])
 - **Open, merged and closed**: switch any pull request list to older ones and load further back
@@ -23,7 +24,9 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
 - **Manage pull requests**: request and remove reviewers and teams, edit labels, assignees and the title, mark a draft ready for review, update the branch from its base, and enable or disable auto-merge. Only what the repository and your permissions allow is shown
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
-- **Repositories** with README, open pull requests, issues and workflow runs; create issues
+- **Browse code** as on github.com: a repository opens on its folders and files, with each one's last commit and the folder's README. Switch branches, follow the path back up, and read files with line numbers, syntax colouring, Markdown preview and pictures
+- **Quick open (⌘K)**: jump to any loaded repository, pull request or issue, or search all of GitHub, entirely from the keyboard
+- **Repositories** with open pull requests, issues and workflow runs; create issues
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
@@ -93,7 +96,24 @@ The token is stored in your macOS Keychain and is only sent to `api.github.com`.
 
 ## Demo mode
 
-Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off; "viewed" ticks change on screen only.
+Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off; "viewed" ticks change on screen only. In ⌘K, searching GitHub is imitated; type `ratelimit` or `searcherror` to see how those answers look.
+
+## Quick open
+
+Press ⌘K (or **View → Quick Open…**) and type a name, a title or a number such as `#142` or `website#311`. With nothing typed it lists recent repositories and recently updated items.
+
+| Key | Does |
+| --- | --- |
+| ↑ ↓ | Choose a result |
+| ↩ | Open it; back (⌘[) returns to where you were |
+| ⌘↩ | Open it on GitHub |
+| esc | Close |
+
+"Loaded" means what PRime has in memory: your repositories, the sidebar lists, and anything seen on a repository page, project board or history list. From three characters, PRime also searches all of GitHub once typing pauses. You can use search qualifiers such as `is:pr` or `repo:owner/name`, or name one item as `owner/name#12`. To stay inside GitHub's search limit, PRime sends at most 20 searches a minute, remembers answers for two minutes, and if GitHub asks it to wait, shows a countdown and searches again by itself.
+
+## Browsing code
+
+PRime reads one folder at a time from the default branch or the branch you pick. Last commits are shown for the first 200 entries of a folder. GitHub sends only the beginning of very large text files, and pictures over 5 MB and other binary files open on GitHub instead. Submodules open on GitHub, and links and images with relative addresses in a README aren't followed.
 
 ## Diffs
 
