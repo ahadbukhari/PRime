@@ -182,6 +182,8 @@ nonisolated struct ItemDetail: Sendable {
     var item: WorkItem
     var timeline: [TimelineEntry]
     var files: [ChangedFile]
+    /// Which files the viewer has ticked off, by path. Nil when GitHub didn't say.
+    var viewed: [String: ViewedState]?
     /// The opening description, with its own reactions.
     var opening: ItemComment
     var reviewers: [Reviewer] = []

@@ -182,6 +182,95 @@ enum DemoData {
         ]
     }
 
+    /// One of each kind the Files tab has to cope with.
+    private static let sampleFiles: [ChangedFile] = {
+        func file(_ name: String, _ patch: String?, status: String = "modified", from old: String? = nil) -> ChangedFile {
+            let lines = patch?.split(separator: "\n") ?? []
+            return ChangedFile(filename: name, status: status, additions: lines.count { $0.hasPrefix("+") },
+                               deletions: lines.count { $0.hasPrefix("-") }, patch: patch, previous_filename: old)
+        }
+        let cache = """
+        @@ -1,4 +1,6 @@
+         import Foundation
+        -let limit = 10
+        +let limit = 100
+        +// Evict the oldest entry first
+        +let policy = "lru"
+         
+         struct Cache {}
+        """
+        let client = #"""
+        @@ -10,9 +10,12 @@ actor APIClient {
+             private let session: URLSession
+         
+        -    func fetch(_ path: String) async throws -> Data {
+        -        let url = URL(string: base + path)!
+        -        return try await session.data(from: url).0
+        +    /* Cached answers are reused for a minute,
+        +       so a busy list doesn't ask twice. */
+        +    func fetch(_ path: String, maxAge: TimeInterval = 60) async throws -> Data {
+        +        if let hit = cache[path], hit.age < maxAge { return hit.data }
+        +        guard let url = URL(string: "\(base)\(path)") else { throw APIError.badPath }
+        +        let (data, _) = try await session.data(from: url) // A deliberately long comment, to show how a line that doesn't fit wraps in either layout.
+        +        return data
+             }
+         }
+        @@ -40,3 +43,3 @@ enum APIError: Error {
+             case badPath
+        -    case offline
+        +    case offline(since: Date)
+         }
+        """#
+        let panel = """
+        @@ -0,0 +1,9 @@
+        +import { useState } from "react";
+        +
+        +// Settings, one section at a time.
+        +export function Panel({ title }: { title: string }) {
+        +  const [open, setOpen] = useState(false);
+        +  const label = `${title} (${open ? "open" : "closed"})`;
+        +  return <button onClick={() => setOpen(!open)}>{label}</button>;
+        +}
+        +export const LIMIT = 42;
+        """
+        let theme = """
+        @@ -1,5 +1,5 @@
+         /* Colours */
+         .card {
+        -  padding: 8px;
+        +  padding: 12px;
+           color: "inherit";
+         }
+        """
+        let script = """
+        @@ -1,4 +1,5 @@
+         #!/usr/bin/env python3
+        -import os
+        +import os, sys
+        +RETRIES = 3  # before giving up
+         def main(path: str) -> None:
+             print(f"Reading {path}")
+        \\ No newline at end of file
+        """
+        let lock = "@@ -1,1500 +1,1500 @@\n" + (1...1500).map {
+            "-    \"package-\($0)\": \"1.0.0\",\n+    \"package-\($0)\": \"1.1.0\","
+        }.joined(separator: "\n")
+        let table = "@@ -0,0 +1,900 @@\n" + (1...900).map { "+    static let value\($0) = \"row \($0)\" // generated for scrolling" }
+            .joined(separator: "\n")
+        return [
+            file("Sources/Cache.swift", cache),
+            file("Sources/App/Networking/APIClient.swift", client),
+            file("Sources/App/Views/Table.swift", table, status: "added"),
+            file("web/src/components/Panel.tsx", panel, status: "added"),
+            file("web/src/theme.css", theme),
+            file("web/package-lock.json", lock),
+            file("scripts/sync.py", script),
+            file("assets/logo.png", nil, status: "added"),
+            file("docs/guide/setup.md", nil, status: "renamed", from: "docs/setup.md"),
+            file("README.md", "@@ -1,2 +1,2 @@\n # Pulse\n-A client.\n+A fast, native client.")
+        ]
+    }()
+
     static func detail(for item: WorkItem) -> ItemDetail {
         let author = Person(login: item.author)
         let me = Person(login: viewer.login)
@@ -201,6 +290,10 @@ enum DemoData {
                 comment("t1b", item.author, "Good idea, I'll add a setting.", hours: 19,
                         reactions: [Reaction(content: "HEART", count: 1)])
             ])
+        let removed = ReviewThread(
+            id: "t2", path: "Sources/Cache.swift", line: 2, side: .left, canReply: true, canResolve: true,
+            diffHunk: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10",
+            comments: [comment("t2a", reviewer.login, "Was 10 too low in practice?", hours: 18)])
         var timeline: [TimelineEntry] = [
             .event(TimelineEvent(id: "e1", kind: .labeled(IssueLabel(name: "enhancement", color: "a2eeef"), added: true),
                                  actor: author, date: ago(29))),
@@ -212,7 +305,7 @@ enum DemoData {
                 .commit(CommitEntry(id: "k2", sha: "41de07c", headline: "Evict the oldest entry first", author: author, date: ago(27), status: .success)),
                 .event(TimelineEvent(id: "e2", kind: .reviewRequested(reviewer.login), actor: author, date: ago(25))),
                 .comment(comment("c1", reviewer.login, "Looks close. One question inline.", hours: 20,
-                                 state: "CHANGES_REQUESTED", role: "OWNER", threads: [thread])),
+                                 state: "CHANGES_REQUESTED", role: "OWNER", threads: [thread, removed])),
                 .event(TimelineEvent(id: "e3", kind: .forcePushed(from: "41de07c", to: "b8a33f0"), actor: author, date: ago(6))),
                 .comment(comment("c2", me.login, "", hours: 2, state: "APPROVED"))
             ]
@@ -224,8 +317,9 @@ enum DemoData {
         detail.assignees = [author]
         detail.milestone = "v1.4"
         if item.kind == .pullRequest {
-            detail.files = [ChangedFile(filename: "Sources/Cache.swift", status: "modified", additions: 3, deletions: 1,
-                                        patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"\n \n struct Cache {}")]
+            detail.files = sampleFiles
+            detail.viewed = ["Sources/App/Networking/APIClient.swift": .viewed, "web/src/theme.css": .dismissed,
+                             "README.md": .viewed]
             detail.reviewers = [Reviewer(person: Person(login: "Design"), state: "REQUESTED", requestID: "team/design"),
                                 Reviewer(person: reviewer, state: "CHANGES_REQUESTED"), Reviewer(person: me, state: "APPROVED")]
             detail.management = management(of: item)

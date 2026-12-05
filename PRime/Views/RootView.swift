@@ -8,6 +8,10 @@ struct RootView: View {
     @AppStorage("listWidth") private var listWidth = 390.0
     @State private var detailWidth: CGFloat = 800
     @FocusState private var searchFocused: Bool
+    @State private var columns = NavigationSplitViewVisibility.automatic
+    @State private var columnsBeforeExpanding = NavigationSplitViewVisibility.automatic
+    /// Outlives a quit with the diff expanded, which would otherwise leave the sidebar hidden for good.
+    @AppStorage("sidebarFoldedForDiff") private var sidebarFolded = false
 
     var body: some View {
         ZStack {
@@ -25,7 +29,7 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         if store.isSignedIn {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: $columns) {
                 SidebarView(store: store, updater: updater)
                     .navigationSplitViewColumnWidth(min: 270, ideal: 280, max: 340)
             } detail: {
@@ -53,6 +57,19 @@ struct RootView: View {
                 }
             }
             .onChange(of: store.location) { old, new in store.navigation.record(from: old, to: new) }
+            .onChange(of: store.isDetailExpanded) { _, expanded in
+                if expanded {
+                    (columnsBeforeExpanding, sidebarFolded) = (columns, !(columns == .detailOnly))
+                    withAnimation { columns = .detailOnly }
+                } else {
+                    sidebarFolded = false
+                    withAnimation { columns = columnsBeforeExpanding == .detailOnly ? .detailOnly : .all }
+                }
+            }
+            .task {
+                guard sidebarFolded, !store.isDetailExpanded else { return }
+                (columns, sidebarFolded) = (.all, false)
+            }
             .sheet(isPresented: $showNewPullRequest) {
                 NewPullRequestSheet(initial: currentRepo, store: store) { store.open(.item($0)) }
             }
@@ -185,9 +202,15 @@ struct RootView: View {
         GeometryReader { proxy in
             // Always leave the detail pane enough room to stay usable.
             let range: ClosedRange<Double> = 300...max(300, min(600, Double(proxy.size.width) - 420))
+            let expanded = store.isDetailExpanded
             HStack(spacing: 0) {
-                list().frame(width: min(max(listWidth, range.lowerBound), range.upperBound))
-                ResizeHandle(width: $listWidth, range: range)
+                // Folded to nothing rather than removed, so the list keeps its place.
+                list()
+                    .frame(width: expanded ? 0 : min(max(listWidth, range.lowerBound), range.upperBound))
+                    .clipped()
+                    .disabled(expanded)
+                    .accessibilityHidden(expanded)
+                if !expanded { ResizeHandle(width: $listWidth, range: range) }
                 Group {
                     if let route = store.path.last ?? store.selected {
                         destination(route)

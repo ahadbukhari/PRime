@@ -84,6 +84,8 @@ nonisolated struct ChangedFile: Identifiable, Hashable, Sendable, Decodable {
     let additions: Int
     let deletions: Int
     let patch: String?
+    /// The old path of a renamed file.
+    var previous_filename: String? = nil
 }
 
 nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable, Codable {
