@@ -15,7 +15,10 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(greeting).font(.largeTitle.bold())
                     if let updated = store.lastUpdated {
-                        Text("Updated \(updated, format: .dateTime.hour().minute())")
+                        // At launch this can be what was saved days ago, so the day matters then.
+                        Text(Calendar.current.isDateInToday(updated)
+                             ? "Updated \(updated.formatted(date: .omitted, time: .shortened))"
+                             : "Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                             .foregroundStyle(.secondary)
                     }
                 }

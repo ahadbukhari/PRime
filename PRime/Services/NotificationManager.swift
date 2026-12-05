@@ -78,4 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Set this early, or a click that launched the app is lost.
         UNUserNotificationCenter.current().delegate = AlertClicks.shared
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SnapshotCache.flush()
+    }
 }

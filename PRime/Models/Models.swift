@@ -2,7 +2,7 @@ import Foundation
 
 // All models are `nonisolated` so they can be decoded off the main actor.
 
-nonisolated struct Viewer: Hashable, Sendable {
+nonisolated struct Viewer: Hashable, Sendable, Codable {
     let login: String
     let name: String?
     let avatarURL: URL?
@@ -10,17 +10,17 @@ nonisolated struct Viewer: Hashable, Sendable {
 
 // MARK: - Work items (pull requests, issues, drafts)
 
-nonisolated enum ItemKind: String, Sendable {
+nonisolated enum ItemKind: String, Sendable, Codable {
     case pullRequest, issue, draft
 }
 
-nonisolated enum ItemState: String, Sendable {
+nonisolated enum ItemState: String, Sendable, Codable {
     case open = "OPEN"
     case closed = "CLOSED"
     case merged = "MERGED"
 }
 
-nonisolated enum CIStatus: String, Sendable {
+nonisolated enum CIStatus: String, Sendable, Codable {
     case success, failure, pending, none
 
     init(rollup: String?) {
@@ -33,20 +33,20 @@ nonisolated enum CIStatus: String, Sendable {
     }
 }
 
-nonisolated enum ReviewStatus: String, Sendable {
+nonisolated enum ReviewStatus: String, Sendable, Codable {
     case approved = "APPROVED"
     case changesRequested = "CHANGES_REQUESTED"
     case reviewRequired = "REVIEW_REQUIRED"
     case none = "NONE"
 }
 
-nonisolated struct IssueLabel: Hashable, Sendable, Identifiable {
+nonisolated struct IssueLabel: Hashable, Sendable, Identifiable, Codable {
     let name: String
     let color: String
     var id: String { name }
 }
 
-nonisolated struct WorkItem: Identifiable, Hashable, Sendable {
+nonisolated struct WorkItem: Identifiable, Hashable, Sendable, Codable {
     let id: String
     var kind: ItemKind
     var number: Int = 0
@@ -152,7 +152,7 @@ nonisolated struct MergeMessage: Sendable {
     var body: String
 }
 
-nonisolated enum MergeMethod: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum MergeMethod: String, CaseIterable, Identifiable, Sendable, Codable {
     case merge, squash, rebase
     var id: String { rawValue }
     /// Name in the method menu.
@@ -202,7 +202,7 @@ nonisolated struct ItemPages: Sendable {
 
 // MARK: - Repositories
 
-nonisolated struct Repo: Identifiable, Hashable, Sendable {
+nonisolated struct Repo: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let fullName: String
     let description: String
@@ -225,7 +225,7 @@ nonisolated struct Repo: Identifiable, Hashable, Sendable {
 
 // MARK: - GitHub Projects
 
-nonisolated struct Project: Identifiable, Hashable, Sendable {
+nonisolated struct Project: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let number: Int
     let title: String
