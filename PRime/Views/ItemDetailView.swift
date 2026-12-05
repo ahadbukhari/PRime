@@ -19,6 +19,7 @@ struct ItemDetailView: View {
     @FocusState private var titleFocused: Bool
     @State private var confirmClose = false
     @State private var composer = ReviewComposer()
+    @State private var files = FilesModel()
     @State private var reviewing: ReviewRequest?
     /// Whether the review summary was taken from the comment box, which is then emptied on sending.
     @State private var summaryFromCommentBox = false
@@ -80,33 +81,32 @@ struct ItemDetailView: View {
                 .padding(10)
                 .background((failed ? Color.red : .green).opacity(0.1))
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    if item.kind == .pullRequest {
-                        actions
-                    }
-                    fields
-                    if item.kind == .pullRequest {
-                        Picker("Section", selection: $tab) {
-                            Text("Conversation").tag(0)
-                            Text("Files (\(detail?.files.count ?? 0))").tag(1)
+            if tab == 0 {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        header
+                        if item.kind == .pullRequest {
+                            actions
                         }
-                        .segmentedStyle()
-                    }
-                    if tab == 0 {
+                        fields
+                        if item.kind == .pullRequest {
+                            sectionPicker
+                        }
                         conversation
-                    } else {
-                        FilesView(files: detail?.files ?? [], isLoading: isLoading, review: diffReview)
+                        Text("Last updated \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
                     }
-                    Text("Last updated \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+                    .padding(24)
+                    .frame(maxWidth: 860)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(24)
-                .frame(maxWidth: 860)
-                .frame(maxWidth: .infinity)
+            } else {
+                filesHeader
+                FilesView(item: item, model: files, isLoading: isLoading, review: diffReview) {
+                    show($0, failed: true)
+                }
             }
             if item.kind == .pullRequest && detail != nil && (tab == 1 || draftCount > 0) {
                 ReviewBar(count: draftCount) {
@@ -155,6 +155,41 @@ struct ItemDetailView: View {
             }
         }
         .task { await load() }
+        .onChange(of: tab) { if tab == 0 { store.isDetailExpanded = false } }
+        .onDisappear { store.isDetailExpanded = false }
+    }
+
+    private var sectionPicker: some View {
+        Picker("Section", selection: $tab) {
+            Text("Conversation").tag(0)
+            Text("Files (\(detail?.files.count ?? 0))").tag(1)
+        }
+        .segmentedStyle()
+    }
+
+    /// The diff gets the height, so the Files tab keeps only the title and the way back.
+    private var filesHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(item.title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .help(item.title)
+            HStack(spacing: 10) {
+                sectionPicker
+                Spacer(minLength: 0)
+                Button(store.isDetailExpanded ? "Restore Columns" : "Expand Diff",
+                       systemImage: store.isDetailExpanded ? "arrow.down.right.and.arrow.up.left"
+                           : "arrow.up.left.and.arrow.down.right") {
+                    store.isDetailExpanded.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help(store.isDetailExpanded ? "Bring back the sidebar and list" : "Give the diff the whole window")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
     }
 
     private var header: some View {
@@ -482,7 +517,9 @@ struct ItemDetailView: View {
         guard item.kind != .draft else { return }
         #if DEBUG
         if store.isDemo {
-            detail = DemoData.detail(for: item)
+            let sample = DemoData.detail(for: item)
+            detail = sample
+            files.update(files: sample.files, viewed: sample.viewed)
             return
         }
         #endif
@@ -492,6 +529,7 @@ struct ItemDetailView: View {
             let loaded = try await store.service.detail(for: item)
             detail = loaded
             item = loaded.item
+            files.update(files: loaded.files, viewed: loaded.viewed)
         } catch {
             if !Task.isCancelled { show(error.localizedDescription, failed: true) }
         }

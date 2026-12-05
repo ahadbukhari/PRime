@@ -89,6 +89,8 @@ final class AppStore {
     var selected: Route? {
         didSet { if selected != oldValue { path = [] } }
     }
+    /// Set while a diff has the whole window, with the sidebar and list column folded away.
+    var isDetailExpanded = false
     /// Drill-down on top of the selected row (or of a full-width page).
     var path: [Route] = []
     /// Back and forward through the main window.

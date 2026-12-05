@@ -397,21 +397,33 @@ struct ThreadCard: View {
     let thread: ReviewThread
     let itemAuthor: String
     let actions: CommentActions
-    @State private var expanded: Bool
-    @State private var reply = ""
+    /// Kept outside the card where it can scroll out of existence, as in a diff.
+    private let storedReply: Binding<String>?
+    private let storedExpanded: Binding<Bool?>?
+    @State private var ownReply = ""
+    @State private var ownExpanded: Bool?
 
-    private var trimmedReply: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var reply: Binding<String> { storedReply ?? $ownReply }
+    private var expanded: Binding<Bool> {
+        let stored = storedExpanded ?? $ownExpanded
+        return Binding { stored.wrappedValue ?? (!thread.isResolved && !thread.isOutdated) }
+            set: { stored.wrappedValue = $0 }
+    }
+
+    private var trimmedReply: String { reply.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canToggle: Bool { thread.isResolved ? thread.canUnresolve : thread.canResolve }
 
-    init(thread: ReviewThread, itemAuthor: String, actions: CommentActions) {
+    init(thread: ReviewThread, itemAuthor: String, actions: CommentActions,
+         reply: Binding<String>? = nil, expanded: Binding<Bool?>? = nil) {
         self.thread = thread
         self.itemAuthor = itemAuthor
         self.actions = actions
-        _expanded = State(initialValue: !thread.isResolved && !thread.isOutdated)
+        storedReply = reply
+        storedExpanded = expanded
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        DisclosureGroup(isExpanded: expanded) {
             VStack(alignment: .leading, spacing: 4) {
                 if !thread.diffHunk.isEmpty { DiffExcerpt(hunk: thread.diffHunk) }
                 ForEach(thread.comments) { comment in
@@ -435,17 +447,17 @@ struct ThreadCard: View {
                     .foregroundStyle(.secondary)
             }
             .contentShape(.rect)
-            .onTapGesture { expanded.toggle() }
+            .onTapGesture { expanded.wrappedValue.toggle() }
         }
         .card(padding: 10)
-        .onChange(of: thread.isResolved) { _, resolved in expanded = !resolved }
+        .onChange(of: thread.isResolved) { _, resolved in expanded.wrappedValue = !resolved }
     }
 
     /// `canReact` doubles as "writes are possible right now".
     private var footer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if thread.canReply {
-                TextField("Reply…", text: $reply, axis: .vertical)
+                TextField("Reply…", text: reply, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .padding(.horizontal, 10)
@@ -453,7 +465,7 @@ struct ThreadCard: View {
                     .background(Theme.canvas, in: .rect(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
                 Button("Reply") {
-                    actions.reply(thread, trimmedReply) { reply = "" }
+                    actions.reply(thread, trimmedReply) { reply.wrappedValue = "" }
                 }
                 .buttonStyle(ActionStyle(prominent: true))
                 .disabled(trimmedReply.isEmpty || !actions.canReact)

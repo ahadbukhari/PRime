@@ -149,8 +149,12 @@ actor GitHubService {
         nonisolated struct Response: Decodable { let node: DetailNodeDTO }
         let node = try await graphQL(Query.itemDetail, ["id": item.id], as: Response.self).node
         guard let fresh = node.item.model else { throw GitHubError.api("This item is no longer available.") }
-        let files = fresh.kind == .pullRequest ? try await files(for: fresh) : []
-        return node.conversation.detail(item: fresh, files: files)
+        guard fresh.kind == .pullRequest else { return node.conversation.detail(item: fresh, files: []) }
+        // The diff is worth showing even if the ticks can't be read.
+        async let viewed = try? viewedStates(of: fresh)
+        var detail = node.conversation.detail(item: fresh, files: try await files(for: fresh))
+        detail.viewed = await viewed
+        return detail
     }
 
     private func files(for item: WorkItem) async throws -> [ChangedFile] {

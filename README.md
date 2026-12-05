@@ -13,6 +13,8 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
 - **Review in the app**: description, diffs and a full conversation timeline with commits, events, inline code threads, reviewers and checks; comment with a Markdown preview, quote, react, approve, request changes, close and reopen
+- **Read diffs**: unified or side by side, with syntax highlighting for common languages, a file tree with a filter, and the whole window for the diff when you want it. Long diffs are built only as they scroll into view, and large or generated files wait for **Load Diff**
+- **Track what you've viewed**: tick files off as you go; the ticks are the same ones GitHub shows, and a file changed since you viewed it says so
 - **Comment on code**: comment on a line or range of the diff, post it at once or collect several into one review with a verdict; reply to threads and resolve them. Pending comments are kept until you submit or discard them
 - **Sidebar in three areas** (Activity, Code, Projects buttons at its top; ⌘1–⌘3) with direct links to recent repositories and failing or running workflows, plus back and forward (⌘[ and ⌘])
 - **Open, merged and closed**: switch any pull request list to older ones and load further back
@@ -91,7 +93,11 @@ The token is stored in your macOS Keychain and is only sent to `api.github.com`.
 
 ## Demo mode
 
-Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off.
+Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off; "viewed" ticks change on screen only.
+
+## Diffs
+
+PRime colours code with a small tokenizer of its own (Swift, JavaScript and TypeScript, Python, Go, Rust, Ruby, Java, Kotlin, C, C++, Objective-C, C#, PHP, shell, JSON, YAML, TOML, HTML and XML, CSS and SQL). GitHub sends only the changed parts of a file, so a part that begins inside a block comment or multi-line string can be coloured wrongly until the next one. The first 300 files of a pull request are listed.
 
 ## Project layout
 

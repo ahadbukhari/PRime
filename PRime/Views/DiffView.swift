@@ -8,6 +8,9 @@ final class ReviewComposer {
     /// Set while a pending comment is being rewritten.
     var editing: DraftComment.ID?
     var summary = ""
+    /// Replies being typed on the diff, and threads opened or folded by hand, by thread id.
+    var replies: [String: String] = [:]
+    var openThreads: [String: Bool] = [:]
 
     func close() {
         (range, text, editing) = (nil, "", nil)
@@ -43,116 +46,406 @@ struct DiffReview {
     var postNow: (LineRange, String) -> Void = { _, _ in }
 
     var drafts: [DraftComment] { store.reviewDrafts[item.id]?.comments ?? [] }
+
+    /// Comments shown on each file's diff, pending ones included.
+    var commentCounts: [String: Int] {
+        var counts: [String: Int] = [:]
+        for thread in threads where !thread.isOutdated { counts[thread.path, default: 0] += thread.comments.count }
+        for draft in drafts { counts[draft.range.path, default: 0] += 1 }
+        return counts
+    }
 }
 
+/// The Files tab: a tree of the changed files beside their diffs.
 struct FilesView: View {
-    let files: [ChangedFile]
+    let item: WorkItem
+    let model: FilesModel
     let isLoading: Bool
     let review: DiffReview
+    let failed: (String) -> Void
+
+    @AppStorage("diffStyle") private var style = DiffStyle.unified
+    @AppStorage("fileTreeWidth") private var treeWidth = 230.0
+    @State private var width: CGFloat = 800
+
+    fileprivate static let space = "diffs"
+
+    private var showsTree: Bool { !model.files.isEmpty && (model.showsTree ?? (width >= 560)) }
 
     var body: some View {
-        LazyVStack(spacing: 12) {
-            ForEach(files) { FileDiff(file: $0, startsExpanded: files.count <= 5, review: review) }
-            if files.isEmpty {
-                if isLoading { ProgressView() } else { Text("No changed files").foregroundStyle(.secondary) }
+        VStack(spacing: 0) {
+            controls
+            Rectangle().fill(Theme.line).frame(height: 1)
+            HStack(spacing: 0) {
+                if showsTree {
+                    // The diff always keeps most of the room.
+                    let range: ClosedRange<Double> = 160...max(160, min(420, Double(width) * 0.45))
+                    FileTreeView(model: model, review: review)
+                        .frame(width: min(max(treeWidth, range.lowerBound), range.upperBound))
+                    ResizeHandle(width: $treeWidth, range: range)
+                }
+                diffs
             }
         }
-        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Button("File Tree", systemImage: "sidebar.left") { model.showsTree = !showsTree }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .disabled(model.files.isEmpty)
+                .help(showsTree ? "Hide the file tree" : "Show the file tree")
+            if model.viewed != nil && !model.files.isEmpty {
+                ProgressView(value: Double(model.viewedCount), total: Double(model.files.count))
+                    .frame(width: 60)
+                    .accessibilityHidden(true)
+                Text("\(model.viewedCount) of \(model.files.count) viewed")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Picker("Diff layout", selection: $style) {
+                Image(systemName: "rectangle").tag(DiffStyle.unified).help("Unified").accessibilityLabel("Unified")
+                Image(systemName: "rectangle.split.2x1").tag(DiffStyle.split).help("Side by Side")
+                    .accessibilityLabel("Side by Side")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var diffs: some View {
+        if model.files.isEmpty {
+            Group {
+                if isLoading { ProgressView() } else { Text("No changed files").foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // One lazy list of lines, so only what is on screen gets built.
+                    LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
+                        ForEach(model.files) { file in
+                            FileSection(item: item, file: file, style: style, model: model, review: review, failed: failed)
+                        }
+                        if model.files.count >= 300 {
+                            truncationNote
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+                }
+                .coordinateSpace(.named(Self.space))
+                .onChange(of: model.scrollRequest) {
+                    guard let path = model.selected else { return }
+                    proxy.scrollTo(path, anchor: .top)
+                }
+                // The other layout has rows of other heights, so go back to the file being read.
+                .onChange(of: style) {
+                    guard let path = model.topFile else { return }
+                    Task { proxy.scrollTo(path, anchor: .top) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var truncationNote: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+            Text("Only the first \(model.files.count) files are shown.")
+            if let url = item.url?.appending(path: "files") { Link("See them all on GitHub", destination: url) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.top, 14)
     }
 }
 
-private struct FileDiff: View {
-    let file: ChangedFile
-    let review: DiffReview
-    @State private var expanded: Bool
-    @State private var showsAll = false
+/// One row below a file's header.
+private enum DiffEntry: Identifiable {
+    case line(DiffLine, isSelected: Bool)
+    case split(SplitRow, selected: ClosedRange<DiffLine.ID>?)
+    /// Comments under a line. In a side-by-side diff each sits under its own side.
+    case annotations(id: String, [Annotation])
 
-    /// Very large patches start truncated to keep scrolling smooth.
-    private static let limit = 600
-
-    init(file: ChangedFile, startsExpanded: Bool, review: DiffReview) {
-        self.file = file
-        self.review = review
-        _expanded = State(initialValue: startsExpanded)
+    var id: String {
+        switch self {
+        case .line(let line, _): "l\(line.id)"
+        case .split(let row, _): row.id
+        case .annotations(let id, _): id
+        }
     }
+}
+
+/// A file's pinned header and, when open, its diff.
+private struct FileSection: View {
+    let item: WorkItem
+    let file: ChangedFile
+    let style: DiffStyle
+    let model: FilesModel
+    let review: DiffReview
+    let failed: (String) -> Void
+
+    /// Very long patches start truncated.
+    private static let limit = 600
 
     private var threads: [ReviewThread] { review.threads.filter { $0.path == file.filename && !$0.isOutdated } }
     private var drafts: [DraftComment] { review.drafts.filter { $0.range.path == file.filename } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // The gap above is part of the section, so scrolling to a file leaves its header clear.
+        Section {
+            if model.isExpanded(file) {
+                content
+                Color.clear.frame(height: 8).cardSlice(.bottom)
+            }
+        } header: {
+            header
+                .padding(.top, 12)
+                .background(Theme.surface)
+                .onGeometryChange(for: Bool.self) { abs($0.frame(in: .named(FilesView.space)).minY) < 1 } action: {
+                    if $0 { model.topFile = file.filename }
+                }
+        }
+    }
+
+    private var header: some View {
+        let isExpanded = model.isExpanded(file)
+        let viewed = model.viewed?[file.filename]
+        let comments = threads.reduce(0) { $0 + $1.comments.count } + drafts.count
+        return HStack(spacing: 8) {
             Button {
-                expanded.toggle()
+                model.toggle(file)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").frame(width: 12)
-                    Text(file.filename).font(.callout.monospaced()).lineLimit(1).truncationMode(.head)
-                    if file.status != "modified" { Pill(text: file.status, color: .blue) }
-                    Spacer()
-                    let comments = threads.reduce(0) { $0 + $1.comments.count } + drafts.count
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right").frame(width: 12)
+                    Text(file.previous_filename.map { "\($0) → \(file.filename)" } ?? file.filename)
+                        .font(.callout.monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .help(file.filename)
+                    if file.status != "modified" { Pill(text: file.status, color: file.statusColor) }
+                    if viewed == .dismissed { Pill(text: "Changed since viewed", color: .orange) }
+                    Spacer(minLength: 4)
                     if comments > 0 {
                         Label("\(comments)", systemImage: "bubble.right").foregroundStyle(.secondary)
                     }
                     Text("+\(file.additions)").foregroundStyle(.green)
                     Text("−\(file.deletions)").foregroundStyle(.red)
                 }
-                .font(.caption.monospacedDigit())
-                .padding(10)
+                .frame(maxHeight: .infinity)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-
-            if expanded {
-                Divider()
-                diff
-            }
+            Toggle("Viewed", isOn: Binding { viewed == .viewed } set: { _ in
+                let wasOpen = model.isExpanded(file)
+                model.toggleViewed(file, item: item, store: review.store, failed: failed)
+                // Folding a file away from under its pinned header would otherwise lose the place.
+                if wasOpen && !model.isExpanded(file) { model.scroll(to: file.filename) }
+            })
+            .toggleStyle(.checkbox)
+            .fixedSize()
+            .disabled(model.viewed == nil)
+            .help(model.viewed == nil ? "GitHub didn't say which files you have viewed." : "Mark this file as viewed on GitHub")
         }
-        .card(padding: 0)
+        .font(.caption.monospacedDigit())
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .cardSlice(isExpanded ? .top : .whole, fill: Theme.canvas)
+        .contextMenu {
+            Button("Copy Path") { Pasteboard.copy(file.filename) }
+        }
     }
 
     @ViewBuilder
-    private var diff: some View {
-        if let patch = file.patch {
-            let lines = DiffLine.parse(patch)
-            let shown = showsAll ? lines : Array(lines.prefix(Self.limit))
-            let placed = Placement(lines: shown, threads: threads, drafts: drafts,
-                                   composing: review.composer.range.flatMap { $0.path == file.filename ? $0 : nil },
-                                   editing: review.composer.editing)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(shown) { line in
-                    DiffRow(line: line, isSelected: placed.selected?.contains(line.id) == true,
-                            canComment: review.canWrite && line.anchor != nil) { extending in
-                        review.composer.select(line, path: file.filename, in: lines, extending: extending)
-                    }
-                    if let attached = placed.attached[line.id] {
-                        annotations(attached)
-                    }
-                }
+    private var content: some View {
+        if let reason = file.deferralReason, !model.requested.contains(file.filename) {
+            HStack(spacing: 10) {
+                Text("\(reason) · \(file.additions + file.deletions) changed lines")
+                    .foregroundStyle(.secondary)
+                Button("Load Diff") { model.requested.insert(file.filename) }.buttonStyle(.link)
             }
-            .padding(.vertical, 6)
-            if lines.count > shown.count {
-                Button("Show \(lines.count - shown.count) more lines") { showsAll = true }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .padding(10)
-            }
-            if !placed.loose.isEmpty {
-                annotations(placed.loose)
+            .font(.caption)
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .cardSlice(.middle)
+            leftovers
+        } else if file.patch != nil {
+            if let diff = model.diffs[file.filename], diff.patch == file.patch {
+                lines(of: diff)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .cardSlice(.middle)
+                    .task(id: file.patch) { await model.prepare(file) }
             }
         } else {
-            Text("Binary file or diff too large to display.")
-                .font(.caption).foregroundStyle(.secondary).padding(10)
-            let all = threads.map(Annotation.thread) + drafts.map(Annotation.draft)
-            if !all.isEmpty { annotations(all) }
+            Text(file.status == "renamed" && file.additions + file.deletions == 0
+                 ? "File renamed without changes." : "Binary file or diff too large to display.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSlice(.middle)
+            leftovers
+        }
+    }
+
+    /// Comments on a file whose lines aren't being shown.
+    @ViewBuilder
+    private var leftovers: some View {
+        let all = threads.map(Annotation.thread) + drafts.map(Annotation.draft)
+        if !all.isEmpty { annotations(all) }
+    }
+
+    @ViewBuilder
+    private func lines(of diff: PreparedDiff) -> some View {
+        let showsAll = model.showsAll.contains(file.filename)
+        let shown = showsAll ? diff.lines : Array(diff.lines.prefix(Self.limit))
+        let placed = Placement(lines: shown, threads: threads, drafts: drafts,
+                               composing: review.composer.range.flatMap { $0.path == file.filename ? $0 : nil },
+                               editing: review.composer.editing)
+        let entries = style == .unified ? unified(shown, placed)
+            : split(showsAll || shown.count == diff.lines.count ? diff.splitRows : SplitRow.pairing(shown), placed)
+
+        ForEach(entries) { entry in
+            switch entry {
+            case .line(let line, let isSelected):
+                DiffCell(line: line, spans: diff.colors[line.id], numbers: [line.old, line.new],
+                         isSelected: isSelected, canComment: review.canWrite && line.anchor != nil) {
+                    select(line, in: diff, extending: $0)
+                }
+                .cardSlice(.middle)
+            case .split(let row, let selected):
+                splitRow(row, selected: selected, diff: diff)
+                    .cardSlice(.middle)
+            case .annotations(_, let list):
+                if style == .unified {
+                    annotations(list)
+                } else {
+                    sidedAnnotations(list)
+                }
+            }
+        }
+        if diff.lines.count > shown.count {
+            Button("Show \(diff.lines.count - shown.count) more lines") { model.showsAll.insert(file.filename) }
+                .buttonStyle(.link)
+                .font(.caption)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSlice(.middle)
+        }
+        if !placed.loose.isEmpty {
+            annotations(placed.loose)
+        }
+    }
+
+    private func unified(_ lines: [DiffLine], _ placed: Placement) -> [DiffEntry] {
+        lines.flatMap { line -> [DiffEntry] in
+            let row = DiffEntry.line(line, isSelected: placed.selected?.contains(line.id) == true)
+            guard let attached = placed.attached[line.id] else { return [row] }
+            return [row, .annotations(id: "a\(line.id)", attached)]
+        }
+    }
+
+    private func split(_ rows: [SplitRow], _ placed: Placement) -> [DiffEntry] {
+        // The comment box goes under the last row it covers: side by side, that needn't be the row of its last line.
+        let composerRow = placed.selected.flatMap { covered in
+            rows.lastIndex { row in covered.contains { row.contains($0) } }
+        }
+        return rows.enumerated().flatMap { index, row -> [DiffEntry] in
+            let ids: [DiffLine.ID] = switch row {
+            case .full(let line): [line.id]
+            case .pair(let left, let right):
+                left?.id == right?.id ? [left?.id].compactMap { $0 } : [left?.id, right?.id].compactMap { $0 }
+            }
+            var attached = ids.flatMap { placed.attached[$0] ?? [] }.filter { !$0.isComposer }
+            if index == composerRow { attached.append(.composer) }
+            let entry = DiffEntry.split(row, selected: placed.selected)
+            return attached.isEmpty ? [entry] : [entry, .annotations(id: "a" + row.id, attached)]
+        }
+    }
+
+    private func select(_ line: DiffLine, in diff: PreparedDiff, extending: Bool) {
+        review.composer.select(line, path: file.filename, in: diff.lines, extending: extending)
+    }
+
+    @ViewBuilder
+    private func splitRow(_ row: SplitRow, selected: ClosedRange<DiffLine.ID>?, diff: PreparedDiff) -> some View {
+        switch row {
+        case .full(let line):
+            DiffCell(line: line, spans: nil, numbers: [nil], isSelected: false, canComment: false) { _ in }
+        case .pair(let left, let right):
+            HStack(spacing: 0) {
+                half(left, side: .left, selected: selected, diff: diff)
+                Rectangle().fill(Theme.line).frame(width: 1)
+                half(right, side: .right, selected: selected, diff: diff)
+            }
+            // Both halves as tall as the one that wraps furthest.
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func half(_ line: DiffLine?, side: DiffSide, selected: ClosedRange<DiffLine.ID>?, diff: PreparedDiff) -> some View {
+        if let line {
+            // A comment on an unchanged line belongs to the new file, so only the right half offers one.
+            DiffCell(line: line, spans: diff.colors[line.id], numbers: [side == .left ? line.old : line.new],
+                     isSelected: selected?.contains(line.id) == true,
+                     canComment: review.canWrite && line.anchor?.side == side) {
+                select(line, in: diff, extending: $0)
+            }
+        } else {
+            Color.primary.opacity(0.035)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private func annotations(_ list: [Annotation]) -> some View {
+        stack(list)
+            .frame(maxWidth: 780, alignment: .leading)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSlice(.middle)
+    }
+
+    private func sidedAnnotations(_ list: [Annotation]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach([DiffSide.left, .right], id: \.self) { side in
+                let own = list.filter { $0.side(composing: review.composer.range) == side }
+                Group {
+                    if own.isEmpty {
+                        Color.clear.frame(height: 0)
+                    } else {
+                        stack(own).padding(8)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .cardSlice(.middle)
+    }
+
+    private func stack(_ list: [Annotation]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(list) { annotation in
                 switch annotation {
                 case .thread(let thread):
-                    ThreadCard(thread: thread, itemAuthor: review.item.author, actions: review.actions)
+                    ThreadCard(thread: thread, itemAuthor: review.item.author, actions: review.actions,
+                               reply: Binding { review.composer.replies[thread.id] ?? "" }
+                                   set: { review.composer.replies[thread.id] = $0 },
+                               expanded: Binding { review.composer.openThreads[thread.id] }
+                                   set: { review.composer.openThreads[thread.id] = $0 })
                 case .draft(let draft):
                     PendingComment(draft: draft, edit: { review.composer.edit(draft) },
                                    remove: { review.store.removeDraft(draft.id, from: review.item) })
@@ -161,8 +454,6 @@ private struct FileDiff: View {
                 }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -176,6 +467,18 @@ private enum Annotation: Identifiable {
         case .thread(let thread): thread.id
         case .draft(let draft): draft.id.uuidString
         case .composer: "composer"
+        }
+    }
+
+    var isComposer: Bool {
+        if case .composer = self { true } else { false }
+    }
+
+    func side(composing range: LineRange?) -> DiffSide {
+        switch self {
+        case .thread(let thread): thread.side
+        case .draft(let draft): draft.range.side
+        case .composer: range?.side ?? .right
         }
     }
 }
@@ -213,8 +516,11 @@ private struct Placement {
     }
 }
 
-private struct DiffRow: View {
+/// One line of a file: its number or numbers, the button that comments on it, and the code.
+private struct DiffCell: View {
     let line: DiffLine
+    let spans: [SyntaxSpan]?
+    let numbers: [Int?]
     let isSelected: Bool
     let canComment: Bool
     let comment: (_ extending: Bool) -> Void
@@ -222,8 +528,7 @@ private struct DiffRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            number(line.old)
-            number(line.new)
+            ForEach(Array(numbers.enumerated()), id: \.offset) { number($0.element) }
             ZStack {
                 if canComment {
                     Button {
@@ -238,11 +543,11 @@ private struct DiffRow: View {
                     .buttonStyle(.plain)
                     .opacity(hovering ? 1 : 0)
                     .help("Comment on this line. Shift-click to cover several lines.")
-                    .accessibilityLabel("Comment on line \(line.new ?? line.old ?? 0)")
+                    .accessibilityLabel("Comment on line \(line.anchor?.line ?? 0)\(line.anchor?.side == .left ? " (removed)" : "")")
                 }
             }
             .frame(width: 22, height: 15)
-            Text(line.text.isEmpty ? " " : line.text)
+            Text(code)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,8 +555,29 @@ private struct DiffRow: View {
         }
         .font(.system(.caption, design: .monospaced))
         .padding(.vertical, 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(isSelected ? Color.yellow.opacity(0.28) : DiffColor.background(for: line.text[...]))
         .onHover { hovering = $0 }
+    }
+
+    private var code: AttributedString {
+        guard !line.text.isEmpty else { return " " }
+        guard let spans else { return AttributedString(line.text) }
+        // Spans count from after the marker.
+        let characters = Array(line.text)
+        var result = AttributedString()
+        var position = 0
+        for span in spans {
+            let start = span.start + 1, end = start + span.length
+            guard start >= position, end <= characters.count else { continue }
+            result += AttributedString(String(characters[position..<start]))
+            var colored = AttributedString(String(characters[start..<end]))
+            colored.foregroundColor = span.kind.color
+            result += colored
+            position = end
+        }
+        result += AttributedString(String(characters[position...]))
+        return result
     }
 
     private func number(_ value: Int?) -> some View {
@@ -260,6 +586,50 @@ private struct DiffRow: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(width: 38, alignment: .trailing)
+    }
+}
+
+private extension SyntaxKind {
+    var color: Color {
+        switch self {
+        case .comment: Color(light: "6E7781", dark: "8B949E")
+        case .string: Color(light: "0A5C36", dark: "9ECE8A")
+        case .number: Color(light: "0550AE", dark: "79C0FF")
+        case .keyword: Color(light: "A3126B", dark: "FF7AB2")
+        case .type: Color(light: "5B35B1", dark: "C8A8FF")
+        }
+    }
+}
+
+/// A file's card is drawn a row at a time, so that rows can be built only when they come into view.
+private enum CardPart {
+    case whole, top, middle, bottom
+}
+
+private extension View {
+    @ViewBuilder
+    func cardSlice(_ part: CardPart, fill: Color = Theme.surface) -> some View {
+        let top: CGFloat = part == .whole || part == .top ? 12 : 0
+        let bottom: CGFloat = part == .whole || part == .bottom ? 12 : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                           bottomTrailingRadius: bottom, topTrailingRadius: top)
+        let sides = HStack {
+            Rectangle().fill(Theme.line).frame(width: 1)
+            Spacer()
+            Rectangle().fill(Theme.line).frame(width: 1)
+        }
+        .allowsHitTesting(false)
+        switch part {
+        case .whole, .top:
+            background(fill, in: shape).clipShape(shape).overlay(shape.strokeBorder(Theme.line).allowsHitTesting(false))
+        case .middle:
+            background(fill).overlay(sides)
+        case .bottom:
+            // The outline's top edge is pushed out of sight.
+            background(fill, in: shape)
+                .overlay(shape.strokeBorder(Theme.line).padding(.top, -2).allowsHitTesting(false))
+                .clipped()
+        }
     }
 }
 
@@ -282,23 +652,10 @@ private struct LineComposer: View {
                 .padding(10)
                 .background(Theme.canvas, in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
-            HStack(spacing: 10) {
-                Button(composer.editing == nil ? "Add to Review" : "Save") { keep() }
-                    .buttonStyle(ActionStyle(prominent: true))
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(text.isEmpty)
-                    .help("Hold this comment until you submit your review (⌘↩)")
-                if composer.editing == nil {
-                    Button("Comment Now") {
-                        if let range = composer.range { review.postNow(range, text) }
-                    }
-                    .buttonStyle(ActionStyle())
-                    .disabled(text.isEmpty || !review.canPost)
-                    .help("Post this comment on its own, straight away")
-                }
-                Button("Cancel") { composer.close() }
-                    .buttonStyle(ActionStyle(color: .primary))
-                    .keyboardShortcut(.cancelAction)
+            // Under one side of a narrow side-by-side diff the buttons stack.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { buttons }.fixedSize()
+                VStack(alignment: .leading, spacing: 8) { buttons }
             }
         }
         .card(padding: 12)
@@ -307,6 +664,26 @@ private struct LineComposer: View {
             try? await Task.sleep(for: .milliseconds(50))
             focused = true
         }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button(composer.editing == nil ? "Add to Review" : "Save") { keep() }
+            .buttonStyle(ActionStyle(prominent: true))
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(text.isEmpty)
+            .help("Hold this comment until you submit your review (⌘↩)")
+        if composer.editing == nil {
+            Button("Comment Now") {
+                if let range = composer.range { review.postNow(range, text) }
+            }
+            .buttonStyle(ActionStyle())
+            .disabled(text.isEmpty || !review.canPost)
+            .help("Post this comment on its own, straight away")
+        }
+        Button("Cancel") { composer.close() }
+            .buttonStyle(ActionStyle(color: .primary))
+            .keyboardShortcut(.cancelAction)
     }
 
     private func keep() {
