@@ -73,12 +73,17 @@ final class AppStore {
             selected = nil
             search = ""
             prState = .open
+            prRepo = nil
         }
     }
     /// Open, merged or closed; every pull request list starts with the open ones.
     var prState = PRState.open {
         // The detail pane should not keep showing something the new list leaves out.
         didSet { if prState != oldValue { selected = nil } }
+    }
+    /// The repository a pull request list is narrowed to ("owner/name"), which then shows all of its pull requests.
+    var prRepo: String? {
+        didSet { if prRepo != oldValue { selected = nil } }
     }
     /// The row highlighted in the list column.
     var selected: Route? {
@@ -221,6 +226,7 @@ final class AppStore {
         selected = nil
         path = []
         search = ""
+        prRepo = nil
         lastSelection = [.activity: .overview]
         navigation = NavigationHistory()
     }
