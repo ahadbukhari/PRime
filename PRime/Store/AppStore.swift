@@ -114,6 +114,10 @@ final class AppStore {
 
     // Status
     private(set) var isSignedIn = false
+    /// True until it is known whether there is a saved token, so the sign-in screen never flashes by.
+    private(set) var isStarting = true
+    /// Why a saved token couldn't be read, if it couldn't.
+    private(set) var keychainError: String?
     private(set) var isLoading = false
     private(set) var isConnecting = false
     private(set) var lastUpdated: Date?
@@ -155,17 +159,44 @@ final class AppStore {
     func start() async {
         guard !started else { return }
         started = true
+        await restoreSession()
+    }
+
+    /// Looks for the saved token, keeping the splash screen up meanwhile.
+    func restoreSession() async {
+        let shownAt = ContinuousClock.now
+        isStarting = true
+        await signInWithSavedToken()
+        // Long enough to read as a screen rather than a flicker.
+        try? await Task.sleep(until: shownAt + .milliseconds(1100), clock: .continuous)
+        isStarting = false
+    }
+
+    private func signInWithSavedToken() async {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--demo") {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--demo") {
             loadDemo()
             return
         }
+        // Shows the sign-in screen without touching the Keychain.
+        if arguments.contains("--connect") { return }
         #endif
-        guard let token = KeychainHelper.loadToken(), !token.isEmpty else { return }
-        await service.setToken(token)
-        isSignedIn = true
-        NotificationManager.requestPermission()
-        startPolling()
+        // Off the main thread: macOS may stop to ask permission, and the window must keep drawing.
+        let lookup = await Task.detached { KeychainHelper.loadToken() }.value
+        guard !isSignedIn else { return }
+        switch lookup {
+        case .found(let token):
+            keychainError = nil
+            await service.setToken(token)
+            isSignedIn = true
+            NotificationManager.requestPermission()
+            startPolling()
+        case .missing:
+            keychainError = nil
+        case .failed(let reason):
+            keychainError = reason
+        }
     }
 
     /// Validates the token against GitHub before storing it. Returns an error message on failure.
@@ -184,6 +215,7 @@ final class AppStore {
             guard KeychainHelper.saveToken(token) else { return "Could not save the token to your Keychain." }
             await service.setToken(token)
             viewer = user
+            keychainError = nil
             isSignedIn = true
             NotificationManager.requestPermission()
             startPolling()
