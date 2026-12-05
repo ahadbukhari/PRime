@@ -19,6 +19,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **All pull requests of a repository:** pick one above any pull request list to see its open, merged and closed pull requests
 - **Create pull requests** from any pushed branch, with the commits and files it brings, a suggested title, Markdown preview and drafts (⇧⌘N)
 - **Merge** with a merge commit, squash or rebase, limited to what the repository allows
+- **Manage pull requests**: request and remove reviewers and teams, edit labels, assignees and the title, mark a draft ready for review, update the branch from its base, and enable or disable auto-merge. Only what the repository and your permissions allow is shown
 - **Notification inbox**: grouped by repository, filtered by unread or reason; mark read or done, with alerts for new mentions and review requests
 - **Repositories** with README, open pull requests, issues and workflow runs; create issues
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
@@ -90,7 +91,7 @@ The token is stored in your macOS Keychain and is only sent to `api.github.com`.
 
 ## Demo mode
 
-Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments.
+Debug builds can show sample data without a token: add `--demo` to the scheme's launch arguments. Actions that would change anything on GitHub are turned off.
 
 ## Project layout
 

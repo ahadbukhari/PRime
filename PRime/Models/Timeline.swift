@@ -159,7 +159,15 @@ nonisolated struct Reviewer: Identifiable, Hashable, Sendable {
     let person: Person
     /// APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or REQUESTED.
     let state: String
+    /// What to send GitHub to ask them for a review, or to withdraw the request.
+    let requestID: String
     var id: String { person.login }
+
+    init(person: Person, state: String, requestID: String? = nil) {
+        self.person = person
+        self.state = state
+        self.requestID = requestID ?? person.login
+    }
 }
 
 nonisolated struct Check: Identifiable, Hashable, Sendable {
@@ -181,6 +189,7 @@ nonisolated struct ItemDetail: Sendable {
     var participants: [Person] = []
     var checks: [Check] = []
     var milestone: String?
+    var management = PRManagement()
     /// True when GitHub has more history than was fetched.
     var isTruncated = false
 

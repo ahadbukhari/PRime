@@ -5,6 +5,8 @@ import SwiftUI
 struct MergeSheet: View {
     let item: WorkItem
     let method: MergeMethod
+    /// Whether this arranges for GitHub to merge later instead of merging now.
+    var isAutoMerge = false
     let store: AppStore
     /// Nil leaves the wording to GitHub.
     let confirm: (MergeMessage?) -> Void
@@ -23,7 +25,14 @@ struct MergeSheet: View {
     private var writesMessage: Bool { method != .rebase }
 
     private var title: String {
-        switch method {
+        if isAutoMerge {
+            return switch method {
+            case .merge: "Enable auto-merge"
+            case .squash: "Enable auto-merge (squash)"
+            case .rebase: "Enable auto-merge (rebase)"
+            }
+        }
+        return switch method {
         case .merge: "Confirm merge"
         case .squash: "Confirm squash and merge"
         case .rebase: "Confirm rebase and merge"
@@ -44,6 +53,11 @@ struct MergeSheet: View {
                 } else {
                     Text(method.explanation(commits: item.commitCount))
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if isAutoMerge {
+                    Text("GitHub will merge this pull request once all of its requirements are met.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 note
                 buttons
