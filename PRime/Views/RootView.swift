@@ -10,6 +10,20 @@ struct RootView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        ZStack {
+            if store.isStarting {
+                SplashView()
+                    .transition(.opacity)
+            } else {
+                content
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: store.isStarting)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if store.isSignedIn {
             NavigationSplitView {
                 SidebarView(store: store, updater: updater)

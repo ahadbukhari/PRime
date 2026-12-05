@@ -66,11 +66,21 @@ enum DemoData {
     }
 
     static func history(_ key: HistoryKey) -> [WorkItem] {
-        switch key.state {
-        case .open: pullRequests[key.filter] ?? []
-        case .merged: pastPRs.filter { $0.state == .merged }
-        case .closed: pastPRs.filter { $0.state == .closed }
-        case .all: ((pullRequests[key.filter] ?? []) + pastPRs).sorted { $0.updatedAt > $1.updatedAt }
+        let open: [WorkItem]
+        let past: [WorkItem]
+        switch key.scope {
+        case .filter(let filter):
+            open = pullRequests[filter] ?? []
+            past = pastPRs
+        case .repo(let name):
+            open = samplePRs.filter { $0.repo == name }
+            past = pastPRs.filter { $0.repo == name }
+        }
+        return switch key.state {
+        case .open: open
+        case .merged: past.filter { $0.state == .merged }
+        case .closed: past.filter { $0.state == .closed }
+        case .all: (open + past).sorted { $0.updatedAt > $1.updatedAt }
         }
     }
 

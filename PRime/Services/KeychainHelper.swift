@@ -1,7 +1,14 @@
 import Foundation
 import Security
 
-enum KeychainHelper {
+nonisolated enum KeychainHelper {
+    enum Lookup: Sendable {
+        case found(String)
+        case missing
+        /// There may be a token, but macOS didn't hand it over.
+        case failed(String)
+    }
+
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -18,14 +25,20 @@ enum KeychainHelper {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    static func loadToken() -> String? {
+    static func loadToken() -> Lookup {
         var search = query
         search[kSecReturnData as String] = true
         search[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        guard SecItemCopyMatching(search as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(search as CFDictionary, &item)
+        if status == errSecItemNotFound { return .missing }
+        guard status == errSecSuccess else {
+            return .failed(SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status).")
+        }
+        guard let data = item as? Data, let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+            return .missing
+        }
+        return .found(token)
     }
 
     static func deleteToken() {

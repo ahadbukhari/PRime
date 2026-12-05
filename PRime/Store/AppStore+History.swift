@@ -1,11 +1,27 @@
 import Foundation
 
+/// Whose pull requests a list shows: those matching one of the sidebar filters, or all of one repository's.
+nonisolated enum PRScope: Hashable, Sendable {
+    case filter(PRFilter)
+    /// "owner/name".
+    case repo(String)
+
+    func queries(login: String, state: PRState) -> [String] {
+        switch self {
+        case .filter(let filter): filter.searchQueries(login: login, state: state)
+        // A repository picked by name shows everything in it, archived or not.
+        case .repo(let name): ["repo:\(name) is:pr \(state == .open ? "is:open" : state.qualifier) sort:updated-desc"]
+        }
+    }
+}
+
 nonisolated struct HistoryKey: Hashable, Sendable {
-    let filter: PRFilter
+    let scope: PRScope
     let state: PRState
 }
 
-/// Merged and closed pull requests, loaded only when their list is on screen.
+/// Pull requests that a refresh doesn't bring: merged and closed ones, and whole repositories.
+/// Loaded only while their list is on screen.
 struct PRHistory {
     var items: [WorkItem] = []
     var error: String?
@@ -32,7 +48,8 @@ extension AppStore {
     }
 
     func loadHistory(_ key: HistoryKey) async {
-        guard key.state != .open else { return }
+        // The open lists of the sidebar filters come with every refresh.
+        if case .filter = key.scope, key.state == .open { return }
         #if DEBUG
         if isDemo {
             history[key] = PRHistory(items: DemoData.history(key), isLoaded: true)
@@ -51,7 +68,7 @@ extension AppStore {
         do {
             var byID: [String: WorkItem] = [:]
             var hasMore = false
-            for query in key.filter.searchQueries(login: login, state: key.state) {
+            for query in key.scope.queries(login: login, state: key.state) {
                 var cursor: String?
                 for page in 1...entry.pages {
                     let result = try await service.searchPage(query, after: cursor)

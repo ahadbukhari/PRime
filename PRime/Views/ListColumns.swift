@@ -161,11 +161,18 @@ struct ItemListColumn: View {
         case title = "Title"
     }
 
-    /// Nil while the list shows open items, which are refreshed with everything else.
+    /// Set once a pull request list is narrowed to one repository.
+    private var repo: String? { filter == nil ? nil : store.prRepo }
+
+    /// Nil while the list shows what is refreshed with everything else.
     private var historyKey: HistoryKey? {
-        guard let filter, store.prState != .open else { return nil }
-        return HistoryKey(filter: filter, state: store.prState)
+        guard let filter else { return nil }
+        if let repo { return HistoryKey(scope: .repo(repo), state: store.prState) }
+        return store.prState == .open ? nil : HistoryKey(scope: .filter(filter), state: store.prState)
     }
+
+    /// A single repository needs no group headings.
+    private var isGrouped: Bool { grouped && repo == nil }
 
     private var past: PRHistory? { historyKey.flatMap { store.history[$0] } }
 
@@ -183,7 +190,8 @@ struct ItemListColumn: View {
         case .merged: "No merged pull requests"
         case .closed: "No closed pull requests"
         case .all: "No pull requests"
-        case .open, nil: "All caught up"
+        case .open: repo == nil ? "All caught up" : "No open pull requests"
+        case nil: "All caught up"
         }
     }
 
@@ -201,14 +209,14 @@ struct ItemListColumn: View {
         return sort == .repository ? groups.sorted { $0.repo.localizedCaseInsensitiveCompare($1.repo) == .orderedAscending } : groups
     }
 
-    private var firstShown: WorkItem? { grouped ? groups.first?.items.first : visible.first }
+    private var firstShown: WorkItem? { isGrouped ? groups.first?.items.first : visible.first }
 
     private func row(_ item: WorkItem) -> some View {
         Button {
             store.selected = .item(item)
             store.path = []
         } label: {
-            ItemRow(item: item, isSelected: isSelected(item), showsRepo: !grouped)
+            ItemRow(item: item, isSelected: isSelected(item), showsRepo: !isGrouped && repo == nil)
         }
         .buttonStyle(.plain)
     }
@@ -216,7 +224,7 @@ struct ItemListColumn: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 2) {
-                if grouped {
+                if isGrouped {
                     GroupedRows(groups: groups, store: store) { row($0) }
                 } else {
                     ForEach(visible) { row($0) }
@@ -242,7 +250,8 @@ struct ItemListColumn: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                ColumnHeader(title: title, subtitle: subtitle) {
+                ColumnHeader(title: repo.map { String($0.drop { $0 != "/" }.dropFirst()) } ?? title,
+                             subtitle: subtitle) {
                     Menu {
                         Picker("Sort by", selection: $sort) {
                             ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -254,13 +263,17 @@ struct ItemListColumn: View {
                     .help("Sort")
                     ListMenu(store: store) {
                         Toggle("Group by Repository", isOn: $grouped)
+                            .disabled(repo != nil)
                     }
                 }
-                if filter != nil { stateBar }
+                if filter != nil {
+                    RepoFilterBar(listed: items, store: store)
+                    stateBar
+                }
             }
         }
         // Pin the first item once, so background refreshes never swap what is being read.
-        .task(id: SelectionTrigger(state: store.prState, first: firstShown?.id)) {
+        .task(id: SelectionTrigger(state: store.prState, repo: repo, first: firstShown?.id)) {
             // Leaving a merged or closed list resets the filter; the list on its way out must not pick a row.
             let own: SidebarSelection = filter.map { .pullRequests($0) } ?? .issues
             guard store.selection == own else { return }
@@ -274,6 +287,7 @@ struct ItemListColumn: View {
 
     private struct SelectionTrigger: Equatable {
         let state: PRState
+        let repo: String?
         let first: String?
     }
 
