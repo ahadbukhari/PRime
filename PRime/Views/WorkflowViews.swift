@@ -129,6 +129,8 @@ struct RunDetailView: View {
 
     @State private var run: WorkflowRun
     @State private var jobs: [WorkflowJob] = []
+    @State private var artifacts: [WorkflowArtifact] = []
+    @State private var hasReadArtifacts = false
     @State private var isLoading = true
     @State private var isActing = false
     @State private var message: String?
@@ -176,6 +178,10 @@ struct RunDetailView: View {
                     }
                     if jobs.isEmpty {
                         if isLoading { ProgressView().frame(maxWidth: .infinity) } else { Text("No jobs").foregroundStyle(.secondary) }
+                    }
+                    if !artifacts.isEmpty {
+                        Text("Artifacts").font(.title3.bold())
+                        ArtifactList(artifacts: artifacts, repo: run.repo, store: store) { show($0, failed: true) }
                     }
                 }
                 .padding(24)
@@ -271,6 +277,7 @@ struct RunDetailView: View {
         #if DEBUG
         if store.isDemo {
             jobs = DemoData.jobs(for: run)
+            artifacts = DemoData.artifacts(for: run)
             isLoading = false
             return
         }
@@ -281,6 +288,8 @@ struct RunDetailView: View {
                 run = try await store.service.run(run.id, in: run.repo)
                 jobs = try await store.service.jobs(for: run)
                 store.update(run)
+                // Read once while the run goes on, and again when it has finished.
+                if !hasReadArtifacts || !run.state.isActive { try await readArtifacts() }
                 if message == limitMessage { message = nil }
             } catch let limit as RateLimit {
                 if Task.isCancelled { return }
@@ -298,6 +307,18 @@ struct RunDetailView: View {
             await store.pause(for: 10, using: [.core])
         } while !Task.isCancelled
         isLoading = false
+    }
+
+    /// The run is worth following even when its artifacts can't be listed.
+    private func readArtifacts() async throws {
+        do {
+            artifacts = try await store.service.artifacts(of: run)
+            hasReadArtifacts = true
+        } catch let limit as RateLimit {
+            throw limit
+        } catch {
+            if !Task.isCancelled { show("Couldn't list the artifacts. \(error.localizedDescription)", failed: true) }
+        }
     }
 
     private func perform(_ success: String, _ action: @escaping () async throws -> Void) {
@@ -377,6 +398,65 @@ private struct JobCard: View {
             }
         }
         .card(padding: 0)
+    }
+}
+
+private struct ArtifactList: View {
+    let artifacts: [WorkflowArtifact]
+    let repo: String
+    let store: AppStore
+    let failed: (String) -> Void
+
+    @State private var loading: Set<Int> = []
+    @State private var saved: [Int: URL] = [:]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(artifacts) { artifact in
+                if artifact.id != artifacts.first?.id { Rectangle().fill(Theme.line).frame(height: 1) }
+                HStack(spacing: 10) {
+                    IconTile(symbol: "shippingbox.fill", color: artifact.expired ? .gray : .blue, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(artifact.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(detail(of: artifact)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if loading.contains(artifact.id) {
+                        ProgressView().controlSize(.small).accessibilityLabel("Downloading \(artifact.name)")
+                    } else if let url = saved[artifact.id] {
+                        Button("Show in Finder", systemImage: "folder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Button("Download", systemImage: "arrow.down.circle") { download(artifact) }
+                            .controlSize(.small)
+                            .disabled(artifact.expired || store.isDemo)
+                            .help(artifact.expired ? "GitHub no longer keeps this artifact." : "Save to your Downloads folder")
+                    }
+                }
+                .padding(12)
+            }
+        }
+        .card(padding: 0)
+    }
+
+    private func detail(of artifact: WorkflowArtifact) -> String {
+        let size = artifact.size_in_bytes.formatted(.byteCount(style: .file))
+        if artifact.expired { return "\(size) · Expired" }
+        return artifact.expires_at.map { "\(size) · Kept until \($0.formatted(date: .abbreviated, time: .omitted))" } ?? size
+    }
+
+    private func download(_ artifact: WorkflowArtifact) {
+        guard loading.insert(artifact.id).inserted else { return }
+        Task {
+            do {
+                saved[artifact.id] = try await store.service.download(artifact, in: repo, to: .downloadsDirectory)
+            } catch {
+                failed("Couldn't download \(artifact.name). \(error.localizedDescription)")
+            }
+            loading.remove(artifact.id)
+        }
     }
 }
 

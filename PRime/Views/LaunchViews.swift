@@ -81,6 +81,12 @@ struct ConnectView: View {
             if let reason = store.keychainError {
                 keychainNotice(reason)
             }
+            if !DeviceSignIn.appClientID.isEmpty {
+                BrowserSignInView(store: store)
+                Text("Or connect with a token")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
             step(1, "Create a classic token") {
                 HStack(spacing: 6) {
                     Text("with the scopes").foregroundStyle(.secondary)

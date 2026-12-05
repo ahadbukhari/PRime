@@ -13,7 +13,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
 - **Review in the app**: description, diffs and a full conversation timeline with commits, events, inline code threads, reviewers and checks; comment with a Markdown preview, quote, react, approve, request changes, close and reopen
-- **Read diffs**: unified or side by side, with syntax highlighting for common languages, a file tree with a filter, and the whole window for the diff when you want it. Long diffs are built only as they scroll into view, and large or generated files wait for **Load Diff**
+- **Read diffs**: unified or side by side, with changed words marked within a line, **Hide Whitespace** to leave out changes that only move it, syntax highlighting for common languages, a file tree with a filter, and the whole window for the diff when you want it. Long diffs are built only as they scroll into view, and large or generated files wait for **Load Diff**
 - **Track what you've viewed**: tick files off as you go; the ticks are the same ones GitHub shows, and a file changed since you viewed it says so
 - **Nothing cut off in silence**: long pull requests and lists say what isn't loaded yet. Load more open pull requests and issues (50 at a time, up to 500), changed files (300 at a time; GitHub lists up to 3,000), older conversation history and older code threads. Diffs over 600 lines have **Show more lines**, and where PRime can't load the rest, such as checks beyond the first 60, it says so and links to GitHub
 - **Comment on code**: comment on a line or range of the diff, post it at once or collect several into one review with a verdict; reply to threads and resolve them. Pending comments are kept until you submit or discard them
@@ -28,13 +28,14 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Quick open (⌘K)**: jump to any loaded repository, pull request or issue, or search all of GitHub, entirely from the keyboard
 - **Repositories** with open pull requests, issues and workflow runs; create issues
 - **Releases**: browse releases and their builds, draft or publish new ones, with GitHub's generated notes
-- **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; re-run, cancel and manually dispatch
+- **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; download a run's artifacts (the first 100) to your Downloads folder; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
 - Menu bar item and notifications for new pull requests; click a notification to open its pull request or issue, even with the window closed (when signed out, it opens on GitHub)
 - Opens with what you last saw: lists, repositories, projects, runs and the inbox are kept on disk and shown at launch while PRime refreshes them
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
 - Stays within GitHub's rate limits: when GitHub says to wait, PRime shows when it will try again and sends nothing it was told to hold back. Background refreshing slows down while little of your allowance is left
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
+- Opens at login if you turn that on in Settings
 - Follows the macOS light or dark theme, or pick one in Settings
 
 ## Requirements
@@ -107,6 +108,16 @@ PRime uses a [classic personal access token](https://github.com/settings/tokens/
 The token is stored in your macOS Keychain and is only sent to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are stored and sent unchanged.
 
 The last loaded lists and inbox, including titles and descriptions from private repositories, are saved in `~/Library/Caches` in a file only your user can read. It never holds the token, is shown only with the token it was read with, and is deleted when you sign out or connect another token.
+
+### Browser sign-in
+
+PRime can also sign in through the browser with GitHub's device flow: it shows a code, you enter it on github.com, and no token has to be created or pasted. The button appears once the build has an OAuth app to sign in as:
+
+1. [Register an OAuth app](https://github.com/settings/applications/new). GitHub requires a callback address, but PRime doesn't use it, so the repository's address will do.
+2. On the app's page, turn on **Enable Device Flow**.
+3. Put its client ID in `appClientID` in [DeviceSignIn.swift](PRime/Services/DeviceSignIn.swift). The ID is public; don't add a client secret.
+
+It asks for the same scopes as above, and the token it receives is kept in your Keychain like a pasted one.
 
 ## Demo mode
 

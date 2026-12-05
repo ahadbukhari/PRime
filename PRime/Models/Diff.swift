@@ -177,11 +177,17 @@ nonisolated struct PreparedDiff: Sendable {
     let splitRows: [SplitRow]
     /// Coloured stretches of each line, by line id. Lines without any are missing.
     let colors: [DiffLine.ID: [SyntaxSpan]]
+    /// What changed within each replaced line, by line id.
+    let emphasis: [DiffLine.ID: [Range<Int>]]
+    let ignoresWhitespace: Bool
 
     @concurrent
-    static func make(patch: String, path: String) async -> PreparedDiff {
-        let lines = DiffLine.parse(patch)
+    static func make(patch: String, path: String, ignoringWhitespace: Bool = false) async -> PreparedDiff {
+        var lines = DiffLine.parse(patch)
+        if ignoringWhitespace { lines = DiffLine.ignoringWhitespace(lines) }
         return PreparedDiff(patch: patch, lines: lines, splitRows: SplitRow.pairing(lines),
-                            colors: SyntaxHighlighter.colors(for: lines, path: path))
+                            colors: SyntaxHighlighter.colors(for: lines, path: path),
+                            emphasis: WordDiff.ranges(in: lines, ignoringWhitespace: ignoringWhitespace),
+                            ignoresWhitespace: ignoringWhitespace)
     }
 }

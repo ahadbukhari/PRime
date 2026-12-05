@@ -43,9 +43,17 @@ final class FilesModel {
         self.viewed = fresh
     }
 
-    func prepare(_ file: ChangedFile) async {
-        guard let patch = file.patch, diffs[file.filename]?.patch != patch else { return }
-        diffs[file.filename] = await PreparedDiff.make(patch: patch, path: file.filename)
+    /// The parsed diff of a file, if it is the one wanted.
+    func diff(of file: ChangedFile, ignoringWhitespace: Bool) -> PreparedDiff? {
+        diffs[file.filename].flatMap { $0.patch == file.patch && $0.ignoresWhitespace == ignoringWhitespace ? $0 : nil }
+    }
+
+    func prepare(_ file: ChangedFile, ignoringWhitespace: Bool) async {
+        guard let patch = file.patch, diff(of: file, ignoringWhitespace: ignoringWhitespace) == nil else { return }
+        let prepared = await PreparedDiff.make(patch: patch, path: file.filename, ignoringWhitespace: ignoringWhitespace)
+        // The setting changed meanwhile.
+        guard !Task.isCancelled else { return }
+        diffs[file.filename] = prepared
     }
 
     func isExpanded(_ file: ChangedFile) -> Bool {
