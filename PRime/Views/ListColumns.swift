@@ -69,32 +69,49 @@ struct ItemRow: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Whether a list column starts at the very top of the window, beside the header.
+    @Entry var listReachesTop = false
+}
+
 /// The top of a list column: its name, what is showing, and its buttons together in one glass capsule.
 struct ColumnHeader<Controls: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder let controls: Controls
+    @Environment(\.listReachesTop) private var reachesTop
 
     var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.bold()).lineLimit(1)
-                Text(subtitle)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
+        // At the top of the window the title bar takes the clicks, so only the name goes up there.
+        VStack(alignment: .leading, spacing: 0) {
+            if reachesTop {
+                titleText.frame(height: 52)
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 2) { controls.capsuleItemStyle() }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 4)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .fixedSize()
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if !reachesTop { titleText }
+                    Text(subtitle)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 2) { controls.capsuleItemStyle() }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .fixedSize()
+            }
+            .padding(.top, reachesTop ? 0 : 10)
+            .padding(.bottom, 10)
         }
         .padding(.leading, 18)
         .padding(.trailing, 12)
-        .padding(.vertical, 10)
+    }
+
+    private var titleText: some View {
+        Text(title).font(.title3.bold()).lineLimit(1)
     }
 }
 
