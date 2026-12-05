@@ -91,12 +91,11 @@ struct ItemDetailView: View {
                 composer
             }
         }
-        .confirmationDialog("Merge #\(item.number) into \(item.baseBranch ?? "the base branch")?",
-                            isPresented: Binding(get: { pendingMerge != nil },
-                                                 set: { if !$0 { pendingMerge = nil } }),
-                            presenting: pendingMerge) { method in
-            Button(method.label) {
-                perform("Merged #\(item.number).") { [item] in try await store.service.merge(item, method: method) }
+        .sheet(item: $pendingMerge) { method in
+            MergeSheet(item: item, method: method, store: store) { message in
+                perform("Merged #\(item.number).") { [item] in
+                    try await store.service.merge(item, method: method, message: message)
+                }
             }
         }
         .confirmationDialog("Close #\(item.number)\(item.kind == .pullRequest ? " without merging" : "")?",

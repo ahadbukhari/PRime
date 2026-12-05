@@ -69,28 +69,80 @@ struct ItemRow: View {
     }
 }
 
+/// The top of a list column: its name, what is showing, and its buttons together in one glass capsule.
 struct ColumnHeader<Controls: View>: View {
     let title: String
-    let count: Int
+    let subtitle: String
     @ViewBuilder let controls: Controls
 
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.title3.weight(.semibold)).lineLimit(1)
-                Text(count == 1 ? "1 item" : "\(count) items")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.title3.bold()).lineLimit(1)
+                Text(subtitle)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                     .contentTransition(.numericText())
             }
-            Spacer()
-            GlassEffectContainer {
-                HStack(spacing: 6) { controls.headerButtonStyle() }
-            }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) { controls.capsuleItemStyle() }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .fixedSize()
         }
         .padding(.leading, 18)
         .padding(.trailing, 12)
         .padding(.vertical, 10)
+    }
+}
+
+/// "1 issue", "3 issues".
+func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String {
+    "\(count) \(count == 1 ? noun : plural ?? noun + "s")"
+}
+
+/// Filters as capsules: the chosen one stretches to show its name, the others show only their icon.
+struct FilterChips<Value: Hashable>: View {
+    struct Chip {
+        let value: Value
+        let title: String
+        let symbol: String
+    }
+
+    let label: String
+    let chips: [Chip]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(chips, id: \.value) { chip in
+                let isSelected = chip.value == selection
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { selection = chip.value }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: chip.symbol)
+                        if isSelected { Text(chip.title).lineLimit(1) }
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .frame(minWidth: 48, maxWidth: isSelected ? .infinity : 48, minHeight: 34, maxHeight: 34)
+                    .background(isSelected ? AnyShapeStyle(Theme.blue) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                                in: .capsule)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .help(chip.title)
+                .accessibilityLabel(chip.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -190,24 +242,28 @@ struct ItemListColumn: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                ColumnHeader(title: title, count: visible.count) {
+                ColumnHeader(title: title, subtitle: subtitle) {
                     Menu {
                         Picker("Sort by", selection: $sort) {
                             ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.inline)
-                        Divider()
-                        Toggle("Group by Repository", isOn: $grouped)
                     } label: {
-                        Label("Options", systemImage: "arrow.up.arrow.down")
+                        Label("Sort", systemImage: "line.3.horizontal.decrease")
                     }
                     .help("Sort")
+                    ListMenu(store: store) {
+                        Toggle("Group by Repository", isOn: $grouped)
+                    }
                 }
                 if filter != nil { stateBar }
             }
         }
         // Pin the first item once, so background refreshes never swap what is being read.
         .task(id: SelectionTrigger(state: store.prState, first: firstShown?.id)) {
+            // Leaving a merged or closed list resets the filter; the list on its way out must not pick a row.
+            let own: SidebarSelection = filter.map { .pullRequests($0) } ?? .issues
+            guard store.selection == own else { return }
             if store.selected == nil, let first = firstShown { store.selected = .item(first) }
         }
         // Reloads with each refresh, so a pull request merged just now shows up.
@@ -226,14 +282,16 @@ struct ItemListColumn: View {
         let updated: Date?
     }
 
+    private var subtitle: String {
+        guard filter != nil else { return "Open · \(counted(visible.count, "issue"))" }
+        return "\(store.prState.rawValue) · \(counted(visible.count, "pull request"))"
+    }
+
     private var stateBar: some View {
         @Bindable var store = store
-        return Picker("State", selection: $store.prState) {
-            ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
-        }
-        .segmentedStyle(fill: true)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+        return FilterChips(label: "State",
+                           chips: PRState.allCases.map { .init(value: $0, title: $0.rawValue, symbol: $0.symbol) },
+                           selection: $store.prState)
     }
 
     @ViewBuilder
@@ -264,6 +322,34 @@ struct ItemListColumn: View {
     private func isSelected(_ item: WorkItem) -> Bool {
         if case .item(let selected) = store.selected { return selected.id == item.id }
         return false
+    }
+}
+
+/// The "more" button at the end of a list header's capsule.
+struct ListMenu<Extra: View>: View {
+    let store: AppStore
+    @ViewBuilder let extra: Extra
+
+    var body: some View {
+        Menu {
+            extra
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+                .disabled(store.isLoading)
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .help("More")
+    }
+}
+
+private extension PRState {
+    var symbol: String {
+        switch self {
+        case .open: "arrow.triangle.pull"
+        case .merged: "arrow.triangle.merge"
+        case .closed: "xmark.circle.fill"
+        case .all: "tray.full.fill"
+        }
     }
 }
 
@@ -316,7 +402,8 @@ struct RepoListColumn: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                ColumnHeader(title: owner ?? "All Repositories", count: visible.count) {
+                ColumnHeader(title: owner ?? "All Repositories",
+                             subtitle: counted(visible.count, "repository", plural: "repositories")) {
                     Menu {
                         Picker("Owner", selection: $owner) {
                             Text("All Owners").tag(String?.none)
@@ -328,9 +415,10 @@ struct RepoListColumn: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Label("Options", systemImage: "line.3.horizontal.decrease")
+                        Label("Filter and Sort", systemImage: "line.3.horizontal.decrease")
                     }
                     .help("Filter and sort")
+                    ListMenu(store: store) {}
                 }
             }
         }

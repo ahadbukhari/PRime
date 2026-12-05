@@ -261,6 +261,25 @@ extension View {
     }
 }
 
+extension View {
+    /// A bare icon button or menu, for use inside a shared glass capsule.
+    func capsuleItemStyle() -> some View {
+        menuStyle(.button)
+            .menuIndicator(.hidden)
+            .labelStyle(CapsuleIconStyle())
+            .buttonStyle(.plain)
+    }
+}
+
+private struct CapsuleIconStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.icon
+            .font(.system(size: 14, weight: .semibold))
+            .frame(width: 32, height: 26)
+            .contentShape(.rect)
+    }
+}
+
 /// Gives every header icon the same footprint, so the round buttons match in size.
 private struct HeaderIconStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {

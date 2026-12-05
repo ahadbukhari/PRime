@@ -188,6 +188,14 @@ nonisolated enum Query {
     ... on Issue { \(issueFields) }
     """
 
+    static let mergeMessage = """
+    query($id: ID!, $method: PullRequestMergeMethod!) {
+      node(id: $id) {
+        ... on PullRequest { viewerMergeHeadlineText(mergeType: $method) viewerMergeBodyText(mergeType: $method) }
+      }
+    }
+    """
+
     static let viewer = "query { viewer { login name avatarUrl } }"
 
     static let search = """

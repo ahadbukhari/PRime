@@ -247,8 +247,26 @@ actor GitHubService {
         try await rest("/repos/\(item.repo)/pulls/\(item.number)/reviews", method: "POST", body: payload)
     }
 
-    func merge(_ item: WorkItem, method: MergeMethod) async throws {
+    /// The commit message and description GitHub itself would suggest, following the repository's settings.
+    func mergeMessage(for item: WorkItem, method: MergeMethod) async throws -> MergeMessage {
+        nonisolated struct Response: Decodable {
+            nonisolated struct Node: Decodable {
+                let viewerMergeHeadlineText: String
+                let viewerMergeBodyText: String
+            }
+            let node: Node
+        }
+        let node = try await graphQL(Query.mergeMessage, ["id": item.id, "method": method.rawValue.uppercased()],
+                                     as: Response.self).node
+        return MergeMessage(headline: node.viewerMergeHeadlineText, body: node.viewerMergeBodyText)
+    }
+
+    func merge(_ item: WorkItem, method: MergeMethod, message: MergeMessage? = nil) async throws {
         var payload = ["merge_method": method.rawValue]
+        if let message {
+            if !message.headline.isEmpty { payload["commit_title"] = message.headline }
+            payload["commit_message"] = message.body
+        }
         // GitHub rejects the merge if new commits arrived since this PR was displayed.
         if let sha = item.headSHA { payload["sha"] = sha }
         try await rest("/repos/\(item.repo)/pulls/\(item.number)/merge", method: "PUT", body: payload)

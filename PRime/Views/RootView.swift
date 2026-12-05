@@ -6,6 +6,7 @@ struct RootView: View {
     @State private var showNewIssue = false
     @State private var showNewPullRequest = false
     @AppStorage("listWidth") private var listWidth = 390.0
+    @State private var detailWidth: CGFloat = 800
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -20,9 +21,10 @@ struct RootView: View {
                 }
                 .background(Theme.surface)
                 .navigationTitle(title)
+                // A list column names itself, so the title bar doesn't repeat it.
+                .toolbar(removing: hasListColumn ? .title : nil)
                 .toolbar { toolbar }
-                .searchable(text: $store.search, placement: .toolbar, prompt: searchPrompt)
-                .searchFocused($searchFocused)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { detailWidth = $0 }
                 .background {
                     Group {
                         Button("Find") { searchFocused = true }
@@ -68,6 +70,13 @@ struct RootView: View {
         }
     }
 
+    private var hasListColumn: Bool {
+        switch store.selection {
+        case .pullRequests, .notifications, .issues, .workflows, .repositories: true
+        case .overview, .repo, .projects, .project: false
+        }
+    }
+
     private var searchPrompt: String {
         switch store.selection {
         case .overview: "Search in Overview"
@@ -94,6 +103,8 @@ struct RootView: View {
                 .disabled(!store.canGoForward)
                 .help("Forward (⌘])")
         }
+        // Without a title to push them, this keeps the buttons and search at the trailing edge.
+        if hasListColumn { ToolbarSpacer(.flexible) }
         ToolbarItem(placement: .primaryAction) {
             Button {
                 Task { await store.refresh() }
@@ -119,6 +130,12 @@ struct RootView: View {
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(store.repos.isEmpty)
                 .help("New Issue (⌘N)")
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            SearchField(text: $store.search, prompt: searchPrompt, isFocused: $searchFocused)
+                // Always open: it takes what the title and buttons leave, within sensible limits.
+                .frame(width: min(max(detailWidth - 520, 200), 440))
         }
     }
 

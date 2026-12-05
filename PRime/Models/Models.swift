@@ -144,6 +144,12 @@ nonisolated enum PRState: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The wording of the commit a merge creates.
+nonisolated struct MergeMessage: Sendable {
+    var headline: String
+    var body: String
+}
+
 nonisolated enum MergeMethod: String, CaseIterable, Identifiable, Sendable {
     case merge, squash, rebase
     var id: String { rawValue }
