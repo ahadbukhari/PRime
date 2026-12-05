@@ -13,7 +13,10 @@ struct ItemDetailView: View {
     @State private var isActing = false
     @State private var message: String?
     @State private var failed = false
-    @State private var pendingMerge: MergeMethod?
+    @State private var pendingMerge: PendingMerge?
+    /// The title being typed, while it is being edited.
+    @State private var titleDraft: String?
+    @FocusState private var titleFocused: Bool
     @State private var confirmClose = false
     @State private var composer = ReviewComposer()
     @State private var reviewing: ReviewRequest?
@@ -31,6 +34,14 @@ struct ItemDetailView: View {
     private var canAct: Bool { detail != nil && !isActing && !store.isDemo }
     private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftCount: Int { store.reviewDrafts[item.id]?.comments.count ?? 0 }
+
+    private var management: PRManagement { detail?.management ?? PRManagement() }
+
+    private struct PendingMerge: Identifiable {
+        let method: MergeMethod
+        var isAutoMerge = false
+        var id: String { "\(method.rawValue):\(isAutoMerge)" }
+    }
 
     private struct ReviewRequest: Identifiable {
         let verdict: ReviewVerdict
@@ -124,10 +135,16 @@ struct ItemDetailView: View {
                 }
             }
         }
-        .sheet(item: $pendingMerge) { method in
-            MergeSheet(item: item, method: method, store: store) { message in
-                perform("Merged #\(item.number).") { [item] in
-                    try await store.service.merge(item, method: method, message: message)
+        .sheet(item: $pendingMerge) { pending in
+            MergeSheet(item: item, method: pending.method, isAutoMerge: pending.isAutoMerge, store: store) { message in
+                if pending.isAutoMerge {
+                    manage("Auto-merge enabled for #\(item.number).") { [item] in
+                        try await store.service.enableAutoMerge(item, method: pending.method, message: message)
+                    }
+                } else {
+                    perform("Merged #\(item.number).") { [item] in
+                        try await store.service.merge(item, method: pending.method, message: message)
+                    }
                 }
             }
         }
@@ -144,7 +161,7 @@ struct ItemDetailView: View {
         HStack(alignment: .center, spacing: 18) {
             ItemTile(item: item, size: 68)
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.title).font(.system(size: 22, weight: .bold)).textSelection(.enabled)
+                title
                 HStack(spacing: 6) {
                     Pill(text: item.isDraftPR ? "Draft" : item.kind == .draft ? "Draft item" : item.state.rawValue.capitalized,
                          color: item.tint)
@@ -155,6 +172,57 @@ struct ItemDetailView: View {
                     LabelChips(labels: item.labels)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var title: some View {
+        if let draft = titleDraft {
+            HStack(spacing: 8) {
+                TextField("Title", text: Binding { draft } set: { titleDraft = $0 })
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15, weight: .semibold))
+                    .focused($titleFocused)
+                    .onSubmit(saveTitle)
+                    .onExitCommand { titleDraft = nil }
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Theme.surface, in: .rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+                    .accessibilityLabel("Title")
+                Button("Save", action: saveTitle)
+                    .buttonStyle(ActionStyle(prominent: true))
+                    .disabled(!canSaveTitle)
+                    .help(store.isDemo ? "Actions are turned off while showing demo data." : "Save title (↩)")
+                Button("Cancel") { titleDraft = nil }
+                    .buttonStyle(ActionStyle(color: .primary))
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(item.title).font(.system(size: 22, weight: .bold)).textSelection(.enabled)
+                if management.canEditTitle {
+                    Button("Edit Title", systemImage: "pencil") {
+                        titleDraft = item.title
+                        titleFocused = true
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Edit title")
+                }
+            }
+        }
+    }
+
+    private var trimmedTitle: String { (titleDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSaveTitle: Bool { canAct && !trimmedTitle.isEmpty && trimmedTitle != item.title }
+
+    private func saveTitle() {
+        guard canSaveTitle else { return }
+        let newTitle = trimmedTitle
+        // The editor stays open, with what was typed, if GitHub refuses.
+        manage("Title updated.", then: { titleDraft = nil }) { [item] in
+            try await store.service.setTitle(newTitle, of: item)
         }
     }
 
@@ -209,7 +277,7 @@ struct ItemDetailView: View {
                 HStack(spacing: 10) {
                     MergeButton(methods: item.mergeMethods, commits: item.commitCount, preferred: $preferredMethod,
                                 canMerge: !item.isDraftPR && item.mergeable != "CONFLICTING" && canAct
-                                    && !item.mergeMethods.isEmpty) { pendingMerge = $0 }
+                                    && !item.mergeMethods.isEmpty) { pendingMerge = PendingMerge(method: $0) }
 
                     if !isOwn {
                         Button("Approve", systemImage: "checkmark") { review(.approve) }
@@ -220,12 +288,71 @@ struct ItemDetailView: View {
                         .disabled((trimmedComment.isEmpty && draftCount == 0) || !canAct)
                     }
                 }
+                autoMergeStatus
+                branchActions
                 if let actionNote {
                     Label(actionNote, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var autoMergeStatus: some View {
+        if let autoMerge = management.autoMerge {
+            let who = autoMerge.enabledBy.map { " by \($0)" } ?? ""
+            Label("Auto-merge was enabled\(who): \(autoMerge.method.label.lowercased()) once requirements are met.",
+                  systemImage: "clock.arrow.circlepath")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Getting the pull request ready to merge. Each button appears only when GitHub would allow it.
+    @ViewBuilder
+    private var branchActions: some View {
+        if management.canMarkReady || management.canUpdateBranch || management.canEnableAutoMerge
+            || management.canDisableAutoMerge {
+            HStack(spacing: 10) {
+                if management.canMarkReady {
+                    Button("Ready for Review", systemImage: "checkmark.bubble") {
+                        manage("Marked #\(item.number) ready for review.") { [item] in
+                            try await store.service.markReadyForReview(item)
+                        }
+                    }
+                }
+                if management.canUpdateBranch {
+                    Button("Update Branch", systemImage: "arrow.triangle.2.circlepath") {
+                        manage("Branch updated from \(item.baseBranch ?? "its base").") { [item] in
+                            try await store.service.updateBranch(item)
+                        }
+                    }
+                    .help("Merge \(item.baseBranch ?? "the base branch") into \(item.headBranch ?? "this branch")")
+                }
+                if management.canEnableAutoMerge {
+                    let method = item.mergeMethods.contains(preferredMethod) ? preferredMethod
+                        : item.mergeMethods.first ?? preferredMethod
+                    Button("Enable Auto-Merge", systemImage: "clock.arrow.circlepath") {
+                        pendingMerge = PendingMerge(method: method, isAutoMerge: true)
+                    }
+                    .help("\(method.label) once requirements are met. Choose the method beside the merge button.")
+                }
+                if management.canDisableAutoMerge {
+                    Button("Disable Auto-Merge", systemImage: "xmark.circle") {
+                        manage("Auto-merge disabled.") { [item] in try await store.service.disableAutoMerge(item) }
+                    }
+                }
+            }
+            .buttonStyle(ActionStyle())
+            .disabled(!canAct)
+        }
+    }
+
+    private var listEditing: ListEditing {
+        ListEditing(item: item, store: store, canSend: canAct) { list, change in
+            manage("Updated \(list.rawValue).") { [item] in try await store.service.apply(change, to: list, of: item) }
         }
     }
 
@@ -277,7 +404,8 @@ struct ItemDetailView: View {
     }
 
     private var conversation: some View {
-        ConversationView(item: item, detail: detail, isLoading: isLoading, actions: commentActions)
+        ConversationView(item: item, detail: detail, isLoading: isLoading, actions: commentActions,
+                         editing: listEditing)
     }
 
     private func quote(_ source: ItemComment) {
@@ -369,8 +497,13 @@ struct ItemDetailView: View {
         }
     }
 
-    private func perform(_ success: String, clearsComment: Bool = false, then: (() -> Void)? = nil,
-                         _ action: @escaping () async throws -> Void) {
+    /// A change that may be refused halfway, or because the pull request moved on, so it reloads either way.
+    private func manage(_ success: String, then: (() -> Void)? = nil, _ action: @escaping () async throws -> Void) {
+        perform(success, reloadsOnFailure: true, then: then, action)
+    }
+
+    private func perform(_ success: String, clearsComment: Bool = false, reloadsOnFailure: Bool = false,
+                         then: (() -> Void)? = nil, _ action: @escaping () async throws -> Void) {
         guard !isActing else { return }
         isActing = true
         message = nil
@@ -387,6 +520,12 @@ struct ItemDetailView: View {
                 await store.refresh(everything: false)
             } catch {
                 show(error.localizedDescription, failed: true)
+                if reloadsOnFailure {
+                    await load()
+                    // Reloading must not replace the reason for the refusal.
+                    show(error.localizedDescription, failed: true)
+                    await store.refresh(everything: false)
+                }
             }
             isActing = false
         }

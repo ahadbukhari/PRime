@@ -226,12 +226,39 @@ enum DemoData {
         if item.kind == .pullRequest {
             detail.files = [ChangedFile(filename: "Sources/Cache.swift", status: "modified", additions: 3, deletions: 1,
                                         patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"\n \n struct Cache {}")]
-            detail.reviewers = [Reviewer(person: reviewer, state: "CHANGES_REQUESTED"), Reviewer(person: me, state: "APPROVED")]
+            detail.reviewers = [Reviewer(person: Person(login: "Design"), state: "REQUESTED", requestID: "team/design"),
+                                Reviewer(person: reviewer, state: "CHANGES_REQUESTED"), Reviewer(person: me, state: "APPROVED")]
+            detail.management = management(of: item)
+            if item.id == "pr142" {
+                detail.item.labels = [IssueLabel(name: "enhancement", color: "a2eeef"),
+                                      IssueLabel(name: "performance", color: "fbca04")]
+            }
             detail.checks = [Check(id: "ch1", name: "build", status: .success, outcome: "Success"),
                              Check(id: "ch2", name: "test", status: item.ciStatus == .failure ? .failure : .success,
                                    outcome: item.ciStatus == .failure ? "Failure" : "Success")]
         }
         return detail
+    }
+
+    /// The sample viewer can write to every sample repository.
+    private static func management(of item: WorkItem) -> PRManagement {
+        let isOpen = item.state == .open
+        let autoMerge = isOpen && item.id == "pr311" ? AutoMerge(method: .squash, enabledBy: "hubot") : nil
+        return PRManagement(canEditTitle: true, canRequestReviews: isOpen, canAssign: true, canLabel: true,
+                            canMarkReady: isOpen && item.isDraftPR, canUpdateBranch: isOpen && item.id != "pr311",
+                            canEnableAutoMerge: isOpen && !item.isDraftPR && autoMerge == nil,
+                            canDisableAutoMerge: autoMerge != nil, autoMerge: autoMerge)
+    }
+
+    static func choices(for list: ManagedList, matching search: String) -> [ListChoice] {
+        let people = ["hubot", "monalisa", "octocat"].map { ListChoice(id: $0, title: $0) }
+        let all: [ListChoice] = switch list {
+        case .reviewers: [ListChoice(id: "team/design", title: "Design")] + people.filter { $0.id != "hubot" }
+        case .assignees: people
+        case .labels: [("bug", "d73a4a"), ("documentation", "0075ca"), ("enhancement", "a2eeef"), ("performance", "fbca04")]
+            .map { ListChoice(id: $0.0, title: $0.0, color: $0.1) }
+        }
+        return all.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
     }
 
     static let branches = [Branch(name: "feature/offline-cache", updated: ago(1)), Branch(name: "main", updated: ago(5)),

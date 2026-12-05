@@ -71,9 +71,11 @@ struct Pill: View {
 
 struct LabelChips: View {
     let labels: [IssueLabel]
+    /// Nil shows them all.
+    var limit: Int? = 3
 
     var body: some View {
-        ForEach(labels.prefix(3)) { label in
+        ForEach(labels.prefix(limit ?? labels.count)) { label in
             HStack(spacing: 4) {
                 Circle().fill(Color(hex: label.color)).frame(width: 7, height: 7)
                 Text(label.name)

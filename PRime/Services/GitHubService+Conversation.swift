@@ -20,10 +20,19 @@ nonisolated private extension Array where Element == ReactionGroupDTO {
 
 /// Anyone or anything GitHub can name: user, bot, team.
 nonisolated struct NamedDTO: Decodable, Sendable {
+    let __typename: String?
     let login: String?
     let name: String?
+    let slug: String?
     let avatarUrl: URL?
     var person: Person? { (login ?? name).map { Person(login: $0, avatar: avatarUrl) } }
+
+    /// What to send GitHub to request a review from them.
+    var reviewerID: String? {
+        if let slug { return ListChoice.teamPrefix + slug }
+        guard let login else { return nil }
+        return __typename == "Bot" ? "\(login)[bot]" : login
+    }
 }
 
 nonisolated private func person(_ actor: ActorDTO?) -> Person {
@@ -196,7 +205,7 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
     }
     nonisolated struct Request: Decodable, Sendable { let requestedReviewer: NamedDTO? }
     nonisolated struct Review: Decodable, Sendable {
-        let author: ActorDTO?
+        let author: NamedDTO?
         let state: String
     }
     nonisolated struct Milestone: Decodable, Sendable { let title: String }
@@ -249,6 +258,47 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
     let participants: Nodes<ActorDTO>?
     let milestone: Milestone?
     let checkCommits: Nodes<CommitNode>?
+    // Pull requests only: what the viewer may change
+    nonisolated struct Access: Decodable, Sendable {
+        let viewerPermission: String?
+        let isArchived: Bool?
+        let autoMergeAllowed: Bool?
+    }
+    nonisolated struct AutoMergeRequest: Decodable, Sendable {
+        let mergeMethod: String
+        let enabledBy: ActorDTO?
+    }
+    let repository: Access?
+    let viewerCanUpdate: Bool?
+    let viewerCanAssign: Bool?
+    let viewerCanLabel: Bool?
+    let viewerCanUpdateBranch: Bool?
+    let viewerCanEnableAutoMerge: Bool?
+    let viewerCanDisableAutoMerge: Bool?
+    let autoMergeRequest: AutoMergeRequest?
+
+    private func management(of item: WorkItem) -> PRManagement {
+        guard item.kind == .pullRequest, let repository, repository.isArchived != true else { return PRManagement() }
+        let isOpen = item.state == .open
+        let autoMerge = autoMergeRequest.flatMap { request in
+            MergeMethod(rawValue: request.mergeMethod.lowercased()).map {
+                AutoMerge(method: $0, enabledBy: request.enabledBy?.login)
+            }
+        }
+        // GitHub lets the triage role and above ask for reviews.
+        let canTriage = ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].contains(repository.viewerPermission ?? "")
+        return PRManagement(
+            canEditTitle: viewerCanUpdate ?? false,
+            canRequestReviews: isOpen && canTriage,
+            canAssign: viewerCanAssign ?? false,
+            canLabel: viewerCanLabel ?? false,
+            canMarkReady: isOpen && item.isDraftPR && viewerCanUpdate == true,
+            canUpdateBranch: isOpen && viewerCanUpdateBranch == true,
+            canEnableAutoMerge: isOpen && autoMerge == nil && repository.autoMergeAllowed == true
+                && viewerCanEnableAutoMerge == true && !item.mergeMethods.isEmpty,
+            canDisableAutoMerge: isOpen && autoMerge != nil && viewerCanDisableAutoMerge == true,
+            autoMerge: isOpen ? autoMerge : nil)
+    }
 
     var entries: [TimelineEntry] {
         let nodes = timelineItems?.nodes?.compactMap { $0 } ?? []
@@ -269,13 +319,16 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
 
     var reviewers: [Reviewer] {
         var result: [Reviewer] = (reviewRequests?.items ?? []).compactMap {
-            $0.requestedReviewer?.person.map { Reviewer(person: $0, state: "REQUESTED") }
+            guard let named = $0.requestedReviewer, let who = named.person, let id = named.reviewerID else { return nil }
+            return Reviewer(person: who, state: "REQUESTED", requestID: id)
         }
         // Someone asked to look again shows as requested, not with their earlier verdict.
         var seen = Set(result.map(\.id))
         for review in latestReviews?.items ?? [] where review.state != "PENDING" {
-            let who = person(review.author)
-            if seen.insert(who.login).inserted { result.append(Reviewer(person: who, state: review.state)) }
+            guard let who = review.author?.person, let id = review.author?.reviewerID else { continue }
+            if seen.insert(who.login).inserted {
+                result.append(Reviewer(person: who, state: review.state, requestID: id))
+            }
         }
         return result
     }
@@ -289,7 +342,7 @@ nonisolated struct ConversationDTO: Decodable, Sendable {
                           assignees: assignees?.items.map { Person(login: $0.login, avatar: $0.avatarUrl) } ?? [],
                           participants: participants?.items.map { Person(login: $0.login, avatar: $0.avatarUrl) } ?? [],
                           checks: checks.sorted { Self.rank($0.status) < Self.rank($1.status) },
-                          milestone: milestone?.title,
+                          milestone: milestone?.title, management: management(of: item),
                           isTruncated: timelineItems?.pageInfo?.hasPreviousPage ?? false)
     }
 
@@ -321,8 +374,9 @@ nonisolated extension Query {
     private static let reactions = "reactionGroups { content viewerHasReacted reactors { totalCount } }"
     private static let actor = "login avatarUrl"
     private static let reviewerFields = """
+    __typename
     ... on User { login avatarUrl } ... on Bot { login avatarUrl } ... on Mannequin { login avatarUrl }
-    ... on Team { name }
+    ... on Team { name slug }
     """
     private static let assigneeFields = """
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Organization { login }
@@ -354,7 +408,7 @@ nonisolated extension Query {
     private static let sharedDetail = """
     id number title body url updatedAt createdAt authorAssociation \(reactions)
     author { \(actor) }
-    labels(first: 8) { nodes { name color } }
+    labels(first: 100) { nodes { name color } }
     comments { totalCount }
     assignees(first: 10) { nodes { \(actor) } }
     participants(first: 30) { nodes { \(actor) } }
@@ -368,14 +422,20 @@ nonisolated extension Query {
         ... on PullRequest {
           \(sharedDetail)
           state isDraft mergeable additions deletions reviewDecision headRefOid headRefName baseRefName
-          repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
+          repository {
+            nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+            autoMergeAllowed isArchived viewerPermission
+          }
+          viewerCanUpdate viewerCanAssign viewerCanLabel viewerCanUpdateBranch
+          viewerCanEnableAutoMerge viewerCanDisableAutoMerge
+          autoMergeRequest { mergeMethod enabledBy { login } }
           commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
           checkCommits: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 60) { nodes {
             ... on CheckRun { id name status conclusion detailsUrl }
             ... on StatusContext { id context state targetUrl }
           } } } } } }
           reviewRequests(first: 20) { nodes { requestedReviewer { \(reviewerFields) } } }
-          latestReviews(first: 30) { nodes { state author { \(actor) } } }
+          latestReviews(first: 30) { nodes { state author { __typename \(actor) } } }
           reviewThreads(last: 50) { nodes {
             id path line originalLine isResolved isOutdated diffSide
             viewerCanReply viewerCanResolve viewerCanUnresolve

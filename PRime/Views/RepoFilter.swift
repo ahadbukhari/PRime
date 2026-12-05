@@ -137,7 +137,7 @@ private struct RepoChooser: View {
     }
 }
 
-private struct ChooserRow<Content: View>: View {
+struct ChooserRow<Content: View>: View {
     let isSelected: Bool
     let select: () -> Void
     @ViewBuilder let label: Content

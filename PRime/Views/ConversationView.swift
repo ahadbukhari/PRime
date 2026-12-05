@@ -30,6 +30,7 @@ struct ConversationView: View {
     let detail: ItemDetail?
     let isLoading: Bool
     let actions: CommentActions
+    let editing: ListEditing
     @AppStorage("conversationFilter") private var filter = ConversationFilter.all
 
     private var opening: ItemComment {
@@ -42,7 +43,7 @@ struct ConversationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let detail {
-                PeopleCard(detail: detail)
+                PeopleCard(detail: detail, editing: editing)
                 if !detail.checks.isEmpty { ChecksCard(checks: detail.checks) }
                 HStack {
                     Text(summary(detail)).font(.callout).foregroundStyle(.secondary)
@@ -635,35 +636,41 @@ private struct EventLine: View {
 /// Who is involved, one compact line per role.
 private struct PeopleCard: View {
     let detail: ItemDetail
+    let editing: ListEditing
+
+    private var management: PRManagement { detail.management }
+    private var showsReviewers: Bool { !detail.reviewers.isEmpty || management.canRequestReviews }
+    private var showsAssignees: Bool { !detail.assignees.isEmpty || management.canAssign }
+    /// Issues show their labels in the header only, as there is nothing to edit here.
+    private var showsLabels: Bool {
+        detail.item.kind == .pullRequest && (!detail.item.labels.isEmpty || management.canLabel)
+    }
 
     var body: some View {
-        if !detail.reviewers.isEmpty || !detail.assignees.isEmpty || !detail.participants.isEmpty
+        if showsReviewers || showsAssignees || showsLabels || !detail.participants.isEmpty
             || detail.milestone != nil {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 9) {
-                if !detail.reviewers.isEmpty {
-                    line("reviewers") {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 14) {
-                                ForEach(detail.reviewers) { reviewer in
-                                    let verdict = Verdict(reviewer.state)
-                                    HStack(spacing: 6) {
-                                        Avatar(url: reviewer.person.avatar, login: reviewer.person.login, size: 20)
-                                        Text(reviewer.person.login)
-                                        if let verdict {
-                                            Image(systemName: "\(verdict.symbol).circle.fill")
-                                                .symbolRenderingMode(.palette)
-                                                .foregroundStyle(.white, verdict.color)
-                                        }
-                                    }
-                                    .help(verdict.map { "\(reviewer.person.login): \($0.text)" } ?? reviewer.person.login)
-                                }
-                            }
-                        }
-                        .scrollIndicators(.never)
+                if showsReviewers {
+                    line("reviewers", edit: management.canRequestReviews ? .reviewers : nil) {
+                        if detail.reviewers.isEmpty { none } else { reviewerRow }
                     }
                 }
-                if !detail.assignees.isEmpty {
-                    line("assignees") { PeopleRow(people: detail.assignees, showsNames: true) }
+                if showsAssignees {
+                    line("assignees", edit: management.canAssign ? .assignees : nil) {
+                        if detail.assignees.isEmpty { none } else { PeopleRow(people: detail.assignees, showsNames: true) }
+                    }
+                }
+                if showsLabels {
+                    line("labels", edit: management.canLabel ? .labels : nil) {
+                        if detail.item.labels.isEmpty {
+                            none
+                        } else {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 6) { LabelChips(labels: detail.item.labels, limit: nil) }
+                            }
+                            .scrollIndicators(.never)
+                        }
+                    }
                 }
                 if !detail.participants.isEmpty {
                     line("participants") { PeopleRow(people: detail.participants) }
@@ -678,10 +685,39 @@ private struct PeopleCard: View {
         }
     }
 
-    private func line(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+    private var reviewerRow: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 14) {
+                ForEach(detail.reviewers) { reviewer in
+                    let verdict = Verdict(reviewer.state)
+                    HStack(spacing: 6) {
+                        Avatar(url: reviewer.person.avatar, login: reviewer.person.login, size: 20)
+                        Text(reviewer.person.login)
+                        if let verdict {
+                            Image(systemName: "\(verdict.symbol).circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, verdict.color)
+                        }
+                    }
+                    .help(verdict.map { "\(reviewer.person.login): \($0.text)" } ?? reviewer.person.login)
+                }
+            }
+        }
+        .scrollIndicators(.never)
+    }
+
+    private var none: some View {
+        Text("None yet").foregroundStyle(.secondary)
+    }
+
+    private func line(_ label: String, edit list: ManagedList? = nil,
+                      @ViewBuilder content: () -> some View) -> some View {
         GridRow(alignment: .center) {
             Text(label).font(.system(size: 12)).foregroundStyle(Theme.fieldLabel).gridColumnAlignment(.leading)
-            content().frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                content().frame(maxWidth: .infinity, alignment: .leading)
+                if let list { ListEditButton(list: list, detail: detail, editing: editing) }
+            }
         }
     }
 }
