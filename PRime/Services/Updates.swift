@@ -119,7 +119,12 @@ nonisolated enum Updates {
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return try parse(data)
         case 404: return nil
-        case 403, 429: throw UpdateError("GitHub is limiting requests from this network. Try again later.")
+        case 403, 429:
+            let headers = (response as? HTTPURLResponse).map { RateHeaders($0) }
+            let until = headers?.retryAfter.map { Date.now.addingTimeInterval($0) }
+                ?? (headers?.remaining == 0 ? headers?.reset : nil)
+            let when = until.map { RateLimit.when($0) } ?? "later"
+            throw UpdateError("GitHub is limiting requests from this network. Try again \(when).")
         case let status: throw UpdateError("GitHub answered with status \(status ?? 0).")
         }
     }

@@ -134,6 +134,8 @@ final class AppStore {
     private(set) var isConnecting = false
     private(set) var lastUpdated: Date?
     var errorMessage: String?
+    /// Where GitHub's rate limits stand.
+    var rate = RateStatus()
 
     // Preferences
     var refreshInterval: Int {
@@ -154,6 +156,7 @@ final class AppStore {
     private var viewerIsRestored = false
     private(set) var isDemo = false
     private var pollingTask: Task<Void, Never>?
+    private var rateTask: Task<Void, Never>?
     private var activityTask: Task<Void, Never>?
     private var knownPRs: Set<String>?
     /// When each pull request ("owner/name #1") was last announced, so two alerts never say the same thing.
@@ -169,6 +172,9 @@ final class AppStore {
         let interval = defaults.integer(forKey: "refreshInterval")
         refreshInterval = interval > 0 ? interval : 120
         notificationsEnabled = defaults.object(forKey: "notificationsEnabled") as? Bool ?? true
+        rateTask = Task { [weak self, updates = service.rateUpdates] in
+            for await status in updates { self?.rate = status }
+        }
     }
 
     var reviewRequestCount: Int { openCount(.pulls(.reviewRequested)) }
@@ -351,15 +357,30 @@ final class AppStore {
             var tick = 0
             while !Task.isCancelled {
                 // Repositories and projects change slowly, so refresh them less often.
-                await refresh(everything: tick % 10 == 0)
-                tick += 1
-                try? await Task.sleep(for: .seconds(refreshInterval))
+                // A refresh cut short by a rate limit is owed in full.
+                if await refresh(everything: tick % 10 == 0) { tick += 1 }
+                await pause(for: TimeInterval(refreshInterval), using: [.graphql])
             }
         }
     }
 
-    func refresh(everything: Bool = true) async {
-        guard isSignedIn, !isDemo, !isLoading else { return }
+    /// Waits between two background refreshes: longer while little of the allowance is left, and until
+    /// GitHub's time to retry after a limit. `resources` are those the refresh can't do without.
+    func pause(for interval: TimeInterval, using resources: Set<RateResource>) async {
+        let last = Date.now
+        while !Task.isCancelled {
+            let due = await service.rateStatus().nextRefresh(after: last, every: interval, using: resources)
+            let left = due.timeIntervalSinceNow
+            guard left > 0 else { return }
+            // In short steps, since a request made meanwhile can change the answer.
+            try? await Task.sleep(for: .seconds(min(left, 5)))
+        }
+    }
+
+    /// False when a rate limit stopped it.
+    @discardableResult
+    func refresh(everything: Bool = true) async -> Bool {
+        guard isSignedIn, !isDemo, !isLoading else { return true }
         let session = generation
         isLoading = true
         defer {
@@ -372,41 +393,46 @@ final class AppStore {
         do {
             if viewer == nil || viewerIsRestored {
                 let user = try await service.viewer()
-                guard session == generation else { return }
+                guard session == generation else { return true }
                 viewer = user
                 viewerIsRestored = false
             }
-            guard let login = viewer?.login else { return }
+            guard let login = viewer?.login else { return true }
 
             let issuePages = pagesWanted(.issues)
             let prPages = Dictionary(uniqueKeysWithValues: PRFilter.allCases.map { ($0, pagesWanted(.pulls($0))) })
             async let prs = fetchPullRequests(login: login, pages: prPages)
             async let assigned = service.search(OpenList.issues.query(login: login), pages: issuePages)
             let (newPRs, newIssues) = try await (prs, assigned)
-            guard session == generation else { return }
+            guard session == generation else { return true }
             for (filter, result) in newPRs { receive(result, for: .pulls(filter), pages: prPages[filter] ?? 1) }
             receive(newIssues, for: .issues, pages: issuePages)
             notifyAboutNewPRs()
             await refreshNotifications(session: session)
-            guard session == generation else { return }
+            guard session == generation else { return true }
             // Repositories and runs take a while; quitting meanwhile shouldn't lose the lists and inbox.
             saveSnapshot()
 
             if everything {
                 let newRepos = try await service.repositories()
-                guard session == generation else { return }
+                guard session == generation else { return true }
                 repos = newRepos
                 await refreshProjects(session: session)
             }
             await refreshRuns(session: session)
-            guard session == generation else { return }
+            guard session == generation else { return true }
             lastUpdated = .now
             errorMessage = nil
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
+        } catch is RateLimit {
+            // The banner for `rate` says so, and goes away by itself.
+            if session == generation { errorMessage = nil }
+            return false
         } catch {
             if session == generation { errorMessage = error.localizedDescription }
         }
+        return true
     }
 
     private func refreshProjects(session: Int) async {
@@ -438,7 +464,13 @@ final class AppStore {
         }
         guard session == generation, !Task.isCancelled else { return }
         let loaded = results.compactMap { try? $0.get() }
-        if loaded.isEmpty, case .failure(let error) = results.first {
+        let limit = results.lazy.compactMap { result -> RateLimit? in
+            if case .failure(let error) = result { error as? RateLimit } else { nil }
+        }.first
+        if let limit {
+            // Replacing the list now would drop the runs of every repository that was refused.
+            runsError = limit.localizedDescription
+        } else if loaded.isEmpty, case .failure(let error) = results.first {
             runsError = error.localizedDescription
         } else {
             runs = loaded.flatMap { $0 }.sorted { $0.created_at > $1.created_at }
@@ -525,6 +557,10 @@ final class AppStore {
         inbox.isLoaded = true
         reviewDrafts = [:]
         lastUpdated = .now
+        // Shows how a used-up allowance looks.
+        if ProcessInfo.processInfo.arguments.contains("--rate-limited") {
+            rate.exhausted = [.graphql: .now + 12 * 60]
+        }
     }
     #endif
 }

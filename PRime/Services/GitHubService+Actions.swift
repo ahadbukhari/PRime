@@ -26,7 +26,7 @@ extension GitHubService {
     /// The last lines of a job's plain-text log.
     func log(for job: WorkflowJob, in repo: String, lastLines: Int = 1500) async throws -> String {
         let request = try makeRequest("/repos/\(repo)/actions/jobs/\(job.id)/logs")
-        let (data, response) = try await session.data(for: request, delegate: DropAuthorizationOnRedirect())
+        let (data, response) = try await send(request, delegate: DropAuthorizationOnRedirect())
         try validate(response, data)
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
         return lines.suffix(lastLines).joined(separator: "\n")

@@ -19,10 +19,7 @@ extension GitHubService {
             let reference: Reference?
         }
         nonisolated struct Envelope: Decodable {
-            nonisolated struct Failure: Decodable {
-                let type: String?
-                let message: String
-            }
+            nonisolated struct Failure: Decodable { let message: String }
             let data: Response?
             let errors: [Failure]?
         }
@@ -54,29 +51,16 @@ extension GitHubService {
         var request = try makeRequest("/graphql")
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(SearchPayload(query: query, variables: variables))
-        let (data, response) = try await session.data(for: request)
-        let http = response as? HTTPURLResponse
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await send(request)
+        } catch let limit as RateLimit {
+            throw SearchLimited(until: limit.until)
+        }
+        try validate(response, data)
         let envelope = try? decoder.decode(Envelope.self, from: data)
         let messages = (envelope?.errors?.map(\.message) ?? [])
             + [(try? decoder.decode(ErrorBody.self, from: data))?.message].compactMap { $0 }
-
-        let retryAfter = http?.value(forHTTPHeaderField: "retry-after").flatMap(TimeInterval.init)
-        let isExhausted = http?.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0"
-        let isLimited = http?.statusCode == 429
-            || envelope?.errors?.contains { $0.type == "RATE_LIMITED" } == true
-            || (http?.statusCode == 403 && (retryAfter != nil || isExhausted))
-            || messages.contains { $0.localizedCaseInsensitiveContains("rate limit") }
-        // A last allowed answer still carries results; keep them.
-        if isLimited && envelope?.data == nil {
-            let reset = http?.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(TimeInterval.init)
-                .map { Date(timeIntervalSince1970: $0) }
-            let until = retryAfter.map { Date.now.addingTimeInterval($0) }
-                ?? (isExhausted ? reset : nil)
-                // GitHub asks for at least a minute when it names no time.
-                ?? Date.now.addingTimeInterval(60)
-            throw SearchLimited(until: until)
-        }
-        try validate(response, data)
         guard let found = envelope?.data else {
             throw GitHubError.api(messages.first ?? "Unexpected response from GitHub.")
         }

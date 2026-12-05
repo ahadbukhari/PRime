@@ -20,12 +20,19 @@ extension AppStore {
                     // A refresh already under way may have read the lists before this activity.
                     while isLoading, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
                     guard session == generation, !Task.isCancelled else { return }
-                    await refresh(everything: false)
+                    // The lists need GraphQL; without it, the inbox can still be brought up to date.
+                    if await service.rateStatus().limit(for: [.graphql]) == nil {
+                        await refresh(everything: false)
+                    } else {
+                        await refreshNotifications(session: session)
+                    }
                 }
             } catch GitHubError.unauthorized {
                 return
+            } catch is RateLimit {
+                wait = Self.minimumActivityWait
             } catch {}
-            try? await Task.sleep(for: .seconds(wait))
+            await pause(for: TimeInterval(wait), using: [.core])
         }
     }
 }

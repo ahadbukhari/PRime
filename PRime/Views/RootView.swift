@@ -37,6 +37,7 @@ struct RootView: View {
             } detail: {
                 VStack(spacing: 0) {
                     page.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    RateLimitBar(rate: store.rate)
                     errorBar
                 }
                 .background(Theme.surface)
@@ -293,3 +294,27 @@ struct RootView: View {
     }
 }
 
+/// Says that GitHub has asked to wait and until when. Goes away by itself at that time.
+private struct RateLimitBar: View {
+    let rate: RateStatus
+
+    var body: some View {
+        if let limit = rate.limit() {
+            TimelineView(.explicit([.now, limit.until])) { context in
+                if limit.until > context.date {
+                    HStack(spacing: 8) {
+                        Image(systemName: "hourglass").foregroundStyle(.orange)
+                        Text("\(limit.reason) PRime will try again \(RateLimit.when(limit.until)).")
+                            .font(.callout)
+                            .lineLimit(3)
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(.orange.opacity(0.1))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
