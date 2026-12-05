@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A standard source list, so macOS supplies the translucent material, selection and sizing.
-/// The title bar above it holds the switch between areas.
+/// A standard source list, so macOS supplies the translucent material and selection.
+/// The switch between areas sits at its top, where no window width can push it out of sight.
 struct SidebarView: View {
     let store: AppStore
     let updater: Updater
@@ -12,15 +12,13 @@ struct SidebarView: View {
     @AppStorage("showClosedProjectSection") private var showClosedProjects = false
     @Environment(\.openSettings) private var openSettings
 
+    private static let tileSize: CGFloat = 22
+
     /// The most recently pushed repositories get a link of their own.
     private static let recentLimit = 8
 
     private var selection: Binding<SidebarSelection?> {
         Binding(get: { store.selection }, set: { if let value = $0 { store.selection = value } })
-    }
-
-    private var mode: Binding<SidebarMode> {
-        Binding(get: { store.selection.mode }, set: { store.show($0) })
     }
 
     var body: some View {
@@ -32,28 +30,15 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .environment(\.defaultMinListRowHeight, 34)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AreaSwitcher(store: store)
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 UpdateIndicator(updater: updater)
                 footer
             }
-        }
-        .toolbar { toolbar }
-    }
-
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItem {
-            Picker("Area", selection: mode) {
-                ForEach(Array(SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
-                    Image(systemName: mode.symbol)
-                        .accessibilityLabel(mode.rawValue)
-                        .help("\(mode.rawValue) (⌘\(index + 1))")
-                        .tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
     }
 
@@ -61,16 +46,26 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var activity: some View {
-        Section("Activity") {
-            row("Overview", "square.grid.2x2.fill", .blue, .overview)
+        Section {
+            row("Overview", "square.grid.2x2.fill", .indigo, .overview)
             row("Inbox", "tray.fill", .red, .notifications, count: store.unreadNotificationCount)
-            row("Issues", "smallcircle.filled.circle.fill", .green, .issues, count: store.issues.count)
+            row("Issues", "smallcircle.filled.circle", .green, .issues, count: store.issues.count)
         }
         Section("Pull Requests", isExpanded: $showPullRequests) {
             ForEach(PRFilter.allCases) { filter in
-                row(filter.rawValue, filter.icon, .purple, .pullRequests(filter),
+                row(filter.rawValue, "\(filter.icon).fill", color(filter), .pullRequests(filter),
                     count: store.pullRequests[filter]?.count ?? 0)
             }
+        }
+    }
+
+    private func color(_ filter: PRFilter) -> Color {
+        switch filter {
+        case .reviewRequested: .orange
+        case .created: .purple
+        case .assigned: .blue
+        case .myRepos: .brown
+        case .involved: .teal
         }
     }
 
@@ -82,7 +77,7 @@ struct SidebarView: View {
                 Label {
                     Text(repo.name).lineLimit(1)
                 } icon: {
-                    IconTile(letter: repo.name, color: repo.tileColor, size: 18)
+                    IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
                 }
                 .badge(repo.openPRs)
                 .tag(SidebarSelection.repo(repo))
@@ -94,10 +89,10 @@ struct SidebarView: View {
             }
         }
         Section("Workflows", isExpanded: $showWorkflows) {
-            row("All Runs", "play.circle.fill", .indigo, .workflows(.all))
-            row("In Progress", "arrow.triangle.2.circlepath.circle.fill", .orange, .workflows(.active),
+            row("All Runs", "play.fill", .indigo, .workflows(.all))
+            row("In Progress", "arrow.triangle.2.circlepath", .orange, .workflows(.active),
                 count: store.runs.count { RunFilter.active.includes($0) })
-            row("Failed", "xmark.circle.fill", .red, .workflows(.failed),
+            row("Failed", "xmark", .red, .workflows(.failed),
                 count: store.runs.count { RunFilter.failed.includes($0) })
         }
     }
@@ -140,7 +135,7 @@ struct SidebarView: View {
         Label {
             Text(title).lineLimit(1)
         } icon: {
-            Image(systemName: symbol).foregroundStyle(color)
+            IconTile(symbol: symbol, color: color, size: Self.tileSize)
         }
         .badge(count)
         .tag(target)
@@ -195,5 +190,64 @@ struct SidebarView: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
+    }
+}
+
+/// Activity, Code and Projects as three labelled buttons.
+private struct AreaSwitcher: View {
+    let store: AppStore
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
+                button(mode, shortcut: index + 1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+    }
+
+    private func button(_ mode: SidebarMode, shortcut: Int) -> some View {
+        let isSelected = store.selection.mode == mode
+        let unread = mode == .activity && !isSelected ? store.unreadNotificationCount : 0
+        return Button {
+            store.show(mode)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isSelected ? .white : mode.color)
+                    .frame(height: 19)
+                Text(mode.rawValue)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(isSelected ? AnyShapeStyle(mode.color.gradient) : AnyShapeStyle(Color.primary.opacity(0.07)),
+                        in: .rect(cornerRadius: 10))
+            .overlay(alignment: .topTrailing) {
+                if unread > 0 {
+                    Circle().fill(.red).frame(width: 8, height: 8).padding(6)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("\(mode.rawValue) (⌘\(shortcut))")
+        .accessibilityLabel(unread > 0 ? "\(mode.rawValue), \(unread) unread" : mode.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private extension SidebarMode {
+    var color: Color {
+        switch self {
+        case .activity: .blue
+        case .code: .purple
+        case .projects: .pink
+        }
     }
 }

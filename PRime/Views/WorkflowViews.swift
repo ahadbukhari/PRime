@@ -56,6 +56,16 @@ struct RunRow: View {
     }
 }
 
+private extension RunFilter {
+    var symbol: String {
+        switch self {
+        case .all: "play.fill"
+        case .active: "arrow.triangle.2.circlepath"
+        case .failed: "xmark.circle.fill"
+        }
+    }
+}
+
 struct RunListColumn: View {
     let store: AppStore
     let filter: RunFilter
@@ -93,17 +103,12 @@ struct RunListColumn: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                ColumnHeader(title: filter == .all ? "Workflows" : filter.rawValue, count: visible.count) {
-                    Menu {
-                        Picker("Show", selection: Binding(get: { filter }, set: { store.selection = .workflows($0) })) {
-                            ForEach(RunFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Filter", systemImage: "line.3.horizontal.decrease")
-                    }
-                    .help("Filter runs")
+                ColumnHeader(title: "Workflows", subtitle: "\(filter.rawValue) · \(counted(visible.count, "run"))") {
+                    ListMenu(store: store) {}
                 }
+                FilterChips(label: "Show",
+                            chips: [RunFilter.all, .active, .failed].map { .init(value: $0, title: $0.rawValue, symbol: $0.symbol) },
+                            selection: Binding(get: { filter }, set: { store.selection = .workflows($0) }))
             }
         }
         .task(id: visible.first?.id) {

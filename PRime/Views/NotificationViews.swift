@@ -88,6 +88,12 @@ struct NotificationListColumn: View {
         }
     }
 
+    private var subtitle: String {
+        let more = store.inbox.hasMoreUnread ? "+" : ""
+        return "\(unreadOnly ? "Unread" : "All") · \(counted(visible.count, "notification")), "
+            + "\(store.unreadNotificationCount)\(more) unread"
+    }
+
     private var isFiltered: Bool { !store.search.isEmpty || reason != .all }
 
     var body: some View {
@@ -114,36 +120,29 @@ struct NotificationListColumn: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                ColumnHeader(title: reason == .all ? "Inbox" : reason.rawValue, count: visible.count) {
-                    if store.inbox.isMarkingAll { ProgressView().controlSize(.small) }
-                    Button {
-                        confirmMarkAll = true
-                    } label: {
-                        Label("Mark all as read", systemImage: "checkmark.circle")
-                    }
-                    .disabled(store.isDemo || store.inbox.isMarkingAll || store.unreadNotificationCount == 0)
-                    .help(store.isDemo ? "Actions are turned off while showing demo data." : "Mark all as read")
-                    .accessibilityLabel("Mark all as read")
+                ColumnHeader(title: reason == .all ? "Inbox" : reason.rawValue, subtitle: subtitle) {
+                    if store.inbox.isMarkingAll { ProgressView().controlSize(.small).padding(.leading, 6) }
                     Menu {
                         Picker("Reason", selection: $reason) {
                             ForEach(ReasonFilter.allCases) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.inline)
-                        Divider()
-                        Toggle("Group by Repository", isOn: $grouped)
                     } label: {
                         Label("Filter", systemImage: reason == .all ? "line.3.horizontal.decrease"
                               : "line.3.horizontal.decrease.circle.fill")
                     }
                     .help("Filter by reason")
+                    ListMenu(store: store) {
+                        Button("Mark All as Read…", systemImage: "checkmark.circle") { confirmMarkAll = true }
+                            .disabled(store.isDemo || store.inbox.isMarkingAll || store.unreadNotificationCount == 0)
+                        Toggle("Group by Repository", isOn: $grouped)
+                        Divider()
+                    }
                 }
-                Picker("Show", selection: $unreadOnly) {
-                    Text(store.inbox.hasMoreUnread ? "Unread (\(store.unreadNotificationCount)+)" : "Unread").tag(true)
-                    Text("All").tag(false)
-                }
-                .segmentedStyle(fill: true)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
+                FilterChips(label: "Show",
+                            chips: [.init(value: true, title: "Unread", symbol: "envelope.badge.fill"),
+                                    .init(value: false, title: "All", symbol: "tray.full.fill")],
+                            selection: $unreadOnly)
                 if let error = store.inbox.error, !store.inbox.items.isEmpty {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
