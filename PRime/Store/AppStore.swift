@@ -144,6 +144,8 @@ final class AppStore {
     /// When each pull request ("owner/name #1") was last announced, so two alerts never say the same thing.
     private var announcements: [String: Date] = [:]
     private var started = false
+    /// Counts clicks on alerts, so a slow one cannot override a later one.
+    var alertClick = 0
     /// Bumped on sign-in and sign-out so that late responses from an old session are dropped.
     private(set) var generation = 0
 
@@ -389,8 +391,8 @@ final class AppStore {
             }
             for pr in fresh.prefix(3) {
                 recordAnnouncement(pr.reference)
-                NotificationManager.notify(title: "New pull request in \(pr.repo)",
-                                           body: "#\(pr.number): \(pr.title)")
+                let isReviewRequest = pullRequests[.reviewRequested]?.contains { $0.id == pr.id } == true
+                NotificationManager.notify(newPullRequest: pr, in: isReviewRequest ? .reviewRequested : .myRepos)
             }
         }
         knownPRs = (knownPRs ?? []).union(watched.map(\.id))

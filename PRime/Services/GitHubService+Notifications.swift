@@ -82,19 +82,25 @@ extension GitHubService {
               notification.webURL != nil else {
             throw GitHubError.api("This notification can only be opened on GitHub.")
         }
+        return try await item(kind, number: number, in: notification.repo, updatedAt: notification.updatedAt)
+    }
+
+    /// One issue or pull request by number. `updatedAt` stands in if GitHub sends no date.
+    func item(_ kind: ItemKind, number: Int, in repo: String, updatedAt: Date = .now) async throws -> WorkItem {
+        guard isRepositoryName(repo) else { throw GitHubError.api("Unknown repository.") }
         let collection = kind == .pullRequest ? "pulls" : "issues"
-        let data = try await rest("/repos/\(notification.repo)/\(collection)/\(number)")
+        let data = try await rest("/repos/\(repo)/\(collection)/\(number)")
         let subject = try decoder.decode(SubjectDTO.self, from: data)
         var item = WorkItem(id: subject.node_id, kind: kind, title: subject.title)
         item.number = subject.number
         item.body = subject.body ?? ""
         item.url = subject.html_url
-        item.repo = notification.repo
+        item.repo = repo
         item.author = subject.user?.login ?? "ghost"
         item.authorAvatar = subject.user?.avatar_url
         item.state = subject.merged == true ? .merged : subject.state == "closed" ? .closed : .open
         item.isDraftPR = subject.draft ?? false
-        item.updatedAt = subject.updated_at ?? notification.updatedAt
+        item.updatedAt = subject.updated_at ?? updatedAt
         return item
     }
 

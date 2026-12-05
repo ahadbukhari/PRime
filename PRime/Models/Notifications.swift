@@ -1,7 +1,7 @@
 import Foundation
 
 /// One thread in the GitHub notification inbox. Named to stay clear of Foundation's `Notification`.
-nonisolated struct InboxNotification: Identifiable, Hashable, Sendable {
+nonisolated struct InboxNotification: Identifiable, Hashable, Sendable, Codable {
     /// The thread id used by the notifications API.
     let id: String
     var unread: Bool
@@ -36,13 +36,7 @@ nonisolated struct InboxNotification: Identifiable, Hashable, Sendable {
     /// Where the subject lives on github.com. Built from validated parts rather than taken from the
     /// response, so a notification can only ever open an https GitHub page.
     var webURL: URL? {
-        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
-        let isSafe = { (part: Substring) in
-            !part.isEmpty && part != "." && part != ".." && part.unicodeScalars.allSatisfy(allowed.contains)
-        }
-        guard parts.count == 2, parts.allSatisfy(isSafe) else { return nil }
-
+        guard isRepositoryName(repo) else { return nil }
         let last = subjectURL?.lastPathComponent ?? ""
         let suffix: String = switch subjectType {
         case "PullRequest": number.map { "/pull/\($0)" } ?? "/pulls"
@@ -97,6 +91,44 @@ nonisolated struct InboxNotification: Identifiable, Hashable, Sendable {
             || reference.localizedCaseInsensitiveContains(search)
             || reasonName.localizedCaseInsensitiveContains(search)
             || typeName.localizedCaseInsensitiveContains(search)
+    }
+}
+
+/// Whether `name` is a plain "owner/name", safe to put into a path.
+nonisolated func isRepositoryName(_ name: String) -> Bool {
+    let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+    let isSafe = { (part: Substring) in
+        !part.isEmpty && part != "." && part != ".." && part.unicodeScalars.allSatisfy(allowed.contains)
+    }
+    return parts.count == 2 && parts.allSatisfy(isSafe)
+}
+
+/// What a macOS alert is about. It travels inside the alert, so a click works even after a relaunch.
+nonisolated enum AlertTarget: Codable, Sendable {
+    /// A pull request announced as new, with the list it was found in.
+    case pullRequest(repo: String, number: Int, filter: PRFilter)
+    /// A mention or review request from the inbox.
+    case thread(InboxNotification)
+
+    private static let key = "target"
+
+    var userInfo: [AnyHashable: Any] {
+        (try? JSONEncoder().encode(self)).map { [Self.key: $0] } ?? [:]
+    }
+
+    init?(userInfo: [AnyHashable: Any]) {
+        guard let data = userInfo[Self.key] as? Data,
+              let target = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = target
+    }
+
+    var webURL: URL? {
+        switch self {
+        case .pullRequest(let repo, let number, _):
+            isRepositoryName(repo) ? URL(string: "https://github.com/\(repo)/pull/\(number)") : nil
+        case .thread(let notification): notification.webURL
+        }
     }
 }
 
