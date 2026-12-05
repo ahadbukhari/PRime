@@ -239,14 +239,6 @@ actor GitHubService {
         try await rest("/repos/\(item.repo)/issues/\(item.number)/comments", method: "POST", body: ["body": body])
     }
 
-    /// `event` is "APPROVE" or "REQUEST_CHANGES".
-    func submitReview(_ item: WorkItem, event: String, body: String) async throws {
-        var payload = ["event": event]
-        if !body.isEmpty { payload["body"] = body }
-        if let sha = item.headSHA { payload["commit_id"] = sha }
-        try await rest("/repos/\(item.repo)/pulls/\(item.number)/reviews", method: "POST", body: payload)
-    }
-
     /// The commit message and description GitHub itself would suggest, following the repository's settings.
     func mergeMessage(for item: WorkItem, method: MergeMethod) async throws -> MergeMessage {
         nonisolated struct Response: Decodable {

@@ -53,6 +53,10 @@ nonisolated struct ReviewThread: Identifiable, Hashable, Sendable {
     let id: String
     let path: String
     var line: Int?
+    var side = DiffSide.right
+    var canReply = false
+    var canResolve = false
+    var canUnresolve = false
     var isResolved = false
     var isOutdated = false
     var diffHunk = ""
@@ -179,4 +183,15 @@ nonisolated struct ItemDetail: Sendable {
     var milestone: String?
     /// True when GitHub has more history than was fetched.
     var isTruncated = false
+
+    /// Every code thread, whether it arrived with a review or on its own.
+    var threads: [ReviewThread] {
+        timeline.flatMap { entry -> [ReviewThread] in
+            switch entry {
+            case .comment(let comment): comment.threads
+            case .thread(let thread): [thread]
+            case .commit, .event: []
+            }
+        }
+    }
 }

@@ -20,6 +20,9 @@ struct CommentActions {
     var canReact = false
     var react: (_ subjectID: String, _ content: String, _ add: Bool) -> Void = { _, _, _ in }
     var quote: ((ItemComment) -> Void)?
+    /// `sent` is called once GitHub has the reply, so that it isn't cleared if sending fails.
+    var reply: (_ thread: ReviewThread, _ body: String, _ sent: @escaping () -> Void) -> Void = { _, _, _ in }
+    var resolve: (_ thread: ReviewThread, _ resolved: Bool) -> Void = { _, _ in }
 }
 
 struct ConversationView: View {
@@ -389,11 +392,15 @@ private struct ReactionBar: View {
 }
 
 /// Inline review comments with the lines they refer to. Resolved threads start folded.
-private struct ThreadCard: View {
+struct ThreadCard: View {
     let thread: ReviewThread
     let itemAuthor: String
     let actions: CommentActions
     @State private var expanded: Bool
+    @State private var reply = ""
+
+    private var trimmedReply: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canToggle: Bool { thread.isResolved ? thread.canUnresolve : thread.canResolve }
 
     init(thread: ReviewThread, itemAuthor: String, actions: CommentActions) {
         self.thread = thread
@@ -409,6 +416,7 @@ private struct ThreadCard: View {
                 ForEach(thread.comments) { comment in
                     CommentCard(comment: comment, itemAuthor: itemAuthor, isNested: true, actions: actions)
                 }
+                if thread.canReply || canToggle { footer }
             }
             .padding(.top, 8)
         } label: {
@@ -429,6 +437,35 @@ private struct ThreadCard: View {
             .onTapGesture { expanded.toggle() }
         }
         .card(padding: 10)
+        .onChange(of: thread.isResolved) { _, resolved in expanded = !resolved }
+    }
+
+    /// `canReact` doubles as "writes are possible right now".
+    private var footer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if thread.canReply {
+                TextField("Reply…", text: $reply, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...8)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Theme.canvas, in: .rect(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
+                Button("Reply") {
+                    actions.reply(thread, trimmedReply) { reply = "" }
+                }
+                .buttonStyle(ActionStyle(prominent: true))
+                .disabled(trimmedReply.isEmpty || !actions.canReact)
+            } else {
+                Spacer()
+            }
+            if canToggle {
+                Button(thread.isResolved ? "Unresolve" : "Resolve") { actions.resolve(thread, !thread.isResolved) }
+                    .buttonStyle(ActionStyle(color: .purple))
+                    .disabled(!actions.canReact)
+            }
+        }
+        .padding(.top, 6)
     }
 }
 

@@ -13,6 +13,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 
 - **Pull requests and issues**, grouped by repository: review requests, your own, assigned, in your repositories, and involving you
 - **Review in the app**: description, diffs and a full conversation timeline with commits, events, inline code threads, reviewers and checks; comment with a Markdown preview, quote, react, approve, request changes, close and reopen
+- **Comment on code**: comment on a line or range of the diff, post it at once or collect several into one review with a verdict; reply to threads and resolve them. Pending comments are kept until you submit or discard them
 - **Sidebar in three areas** (Activity, Code, Projects buttons at its top; ⌘1–⌘3) with direct links to recent repositories and failing or running workflows, plus back and forward (⌘[ and ⌘])
 - **Open, merged and closed**: switch any pull request list to older ones and load further back
 - **All pull requests of a repository:** pick one above any pull request list to see its open, merged and closed pull requests

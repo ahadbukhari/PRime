@@ -194,8 +194,8 @@ enum DemoData {
         let opening = comment(item.id, item.author, item.body, hours: 30, role: "MEMBER",
                               reactions: [Reaction(content: "ROCKET", count: 2), Reaction(content: "THUMBS_UP", count: 3, isMine: true)])
         let thread = ReviewThread(
-            id: "t1", path: "Sources/Cache.swift", line: 4,
-            diffHunk: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first",
+            id: "t1", path: "Sources/Cache.swift", line: 2, canReply: true, canResolve: true,
+            diffHunk: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100",
             comments: [
                 comment("t1a", reviewer.login, "Should `limit` be configurable?", hours: 20, role: "OWNER"),
                 comment("t1b", item.author, "Good idea, I'll add a setting.", hours: 19,
@@ -225,7 +225,7 @@ enum DemoData {
         detail.milestone = "v1.4"
         if item.kind == .pullRequest {
             detail.files = [ChangedFile(filename: "Sources/Cache.swift", status: "modified", additions: 3, deletions: 1,
-                                        patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"")]
+                                        patch: "@@ -1,4 +1,6 @@\n import Foundation\n-let limit = 10\n+let limit = 100\n+// Evict the oldest entry first\n+let policy = \"lru\"\n \n struct Cache {}")]
             detail.reviewers = [Reviewer(person: reviewer, state: "CHANGES_REQUESTED"), Reviewer(person: me, state: "APPROVED")]
             detail.checks = [Check(id: "ch1", name: "build", status: .success, outcome: "Success"),
                              Check(id: "ch2", name: "test", status: item.ciStatus == .failure ? .failure : .success,
