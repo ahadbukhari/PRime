@@ -77,7 +77,7 @@ func diagonal(_ from: UInt32, _ to: UInt32) -> Paint {
 
 func vertical(_ from: UInt32, _ to: UInt32) -> Paint { Paint(from: RGB(from), to: RGB(to)) }
 
-/// A rounded, stroked capital R, to sit under the bowl of a P. The points are the stroke's centre line.
+/// A rounded, stroked capital R. The points are the stroke's centre line.
 func letterR(left: Double, top: Double, width: Double, height: Double, stroke: Double) -> CGPath {
     let middle = top + height * 0.5
     let bowl = left + width * 0.55
@@ -96,7 +96,8 @@ func letterR(left: Double, top: Double, width: Double, height: Double, stroke: D
     return union([stem, leg])
 }
 
-/// A · One continuous ribbon: a trunk, and a branch that loops out into a P and flows back into it.
+/// A · One continuous ribbon: a trunk, and a branch that loops out into a P and flows back into it,
+/// with an R at its foot.
 let ribbon: Concept = {
     let width = 132.0
     let trunk = line(width: width) { $0.move(to: pt(342, 288)); $0.addLine(to: pt(342, 784)) }
@@ -107,14 +108,19 @@ let ribbon: Concept = {
         $0.addCurve(to: pt(520, 592), control1: pt(702, 530), control2: pt(630, 592))
         $0.addCurve(to: pt(342, 724), control1: pt(420, 592), control2: pt(342, 640))
     }
+    // The P moves up and to the left to give the R a corner of its own.
+    var shrink = CGAffineTransform(a: 0.86, b: 0, c: 0, d: 0.86, tx: -22, ty: -8)
+    func r(_ stroke: Double) -> CGPath { letterR(left: 574, top: 592, width: 188, height: 214, stroke: stroke) }
+    // A gap around the R keeps the two letters apart.
+    let gap = r(124)
+    func placed(_ path: CGPath) -> CGPath { path.copy(using: &shrink)!.subtracting(gap) }
     return Concept(
         key: "ribbon", title: "A · Ribbon",
         light: vertical(0x2B2E48, 0x0E0F1B), dark: vertical(0x181924, 0x050508),
         layers: [
-            Layer(name: "letter-r", path: letterR(left: 574, top: 686, width: 148, height: 140, stroke: 46),
-                  light: vertical(0xFFFFFF, 0xD9D4FF), translucency: 0.1),
-            Layer(name: "branch", path: branch, light: diagonal(0xFF4FA3, 0x7B3FF2), translucency: 0.35),
-            Layer(name: "trunk", path: trunk,
+            Layer(name: "letter-r", path: r(72), light: diagonal(0xFFD166, 0xFF7A45)),
+            Layer(name: "branch", path: placed(branch), light: diagonal(0xFF4FA3, 0x7B3FF2), translucency: 0.35),
+            Layer(name: "trunk", path: placed(trunk),
                   light: Paint(from: RGB(0x19D3FF), to: RGB(0x2457FF)), translucency: 0.1),
         ])
 }()
@@ -327,17 +333,20 @@ func comparisonSheet(chosen: Concept) throws -> CGImage {
 
 // MARK: - Menu bar glyph
 
-/// The ribbon and its R reduced to a one-colour, 18 pt template.
+let menuBarSize = CGSize(width: 19, height: 18)
+
+/// The ribbon and its R reduced to a bold one-colour template, 18 pt tall.
 let menuBarGlyph: CGPath = {
-    let trunk = line(width: 2.4) { $0.move(to: pt(5, 3.4)); $0.addLine(to: pt(5, 15.1)) }
-    let branch = line(width: 2.4) {
-        $0.move(to: pt(5, 3.4))
-        $0.addLine(to: pt(9.2, 3.4))
-        $0.addCurve(to: pt(13.6, 6.8), control1: pt(11.8, 3.4), control2: pt(13.6, 4.8))
-        $0.addCurve(to: pt(9.2, 10.2), control1: pt(13.6, 8.8), control2: pt(11.8, 10.2))
-        $0.addCurve(to: pt(5, 14.4), control1: pt(6.4, 10.2), control2: pt(5, 11.8))
+    let trunk = line(width: 3.1) { $0.move(to: pt(2.7, 2.4)); $0.addLine(to: pt(2.7, 14.4)) }
+    let branch = line(width: 3.1) {
+        $0.move(to: pt(2.7, 2.4))
+        $0.addLine(to: pt(7.2, 2.4))
+        $0.addCurve(to: pt(11.7, 5.8), control1: pt(9.9, 2.4), control2: pt(11.7, 3.8))
+        $0.addCurve(to: pt(7.2, 9.2), control1: pt(11.7, 7.8), control2: pt(9.9, 9.2))
+        $0.addCurve(to: pt(2.7, 13.6), control1: pt(4.6, 9.2), control2: pt(2.7, 10.8))
     }
-    return union([trunk, branch, letterR(left: 10.9, top: 12.8, width: 4.6, height: 4.55, stroke: 1.15)])
+    func r(_ stroke: Double) -> CGPath { letterR(left: 11.3, top: 10.1, width: 6.4, height: 6.7, stroke: stroke) }
+    return union([union([trunk, branch]).subtracting(r(3.8)), r(2.1)])
 }()
 
 // MARK: - Main
@@ -366,7 +375,7 @@ for dark in [false, true] {
 }
 try writeJSON(["images": images, "info": info], to: "\(catalog)/AppMark.imageset/Contents.json")
 
-try write(svg(menuBarGlyph, color: "#000000", viewBox: CGRect(x: 0, y: 0, width: 18, height: 18), size: CGSize(width: 18, height: 18)),
+try write(svg(menuBarGlyph, color: "#000000", viewBox: CGRect(origin: .zero, size: menuBarSize), size: menuBarSize),
           to: "\(catalog)/MenuBarGlyph.imageset/menu-bar-glyph.svg")
 try writeJSON([
     "images": [["filename": "menu-bar-glyph.svg", "idiom": "universal"]],
