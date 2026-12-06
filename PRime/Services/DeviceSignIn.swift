@@ -5,7 +5,7 @@ import Foundation
 nonisolated struct DeviceSignIn: Sendable {
     /// The client ID of the OAuth app that PRime signs in as, with device flow enabled. It is not a secret.
     /// While this is empty, browser sign-in isn't offered.
-    static let appClientID = ""
+    static let appClientID = "Ov23li3KAnD1KXbgUnkX"
     static let scopes = "repo read:org project"
 
     let clientID: String
