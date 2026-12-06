@@ -53,7 +53,6 @@ struct RepoDetailView: View {
     @State private var runsError: String?
     @State private var releases: [RepoRelease] = []
     @State private var releasesError: String?
-    @State private var showDispatch = false
     @State private var showNewPullRequest = false
     @State private var isLoading = true
     @State private var error: String?
@@ -92,9 +91,6 @@ struct RepoDetailView: View {
                 .frame(maxWidth: 860)
                 .frame(maxWidth: .infinity)
             }
-        }
-        .sheet(isPresented: $showDispatch) {
-            DispatchSheet(repo: repo.fullName, branch: repo.defaultBranch ?? "main", store: store)
         }
         .sheet(isPresented: $showNewPullRequest) {
             NewPullRequestSheet(initial: repo, store: store) { item in
@@ -158,23 +154,7 @@ struct RepoDetailView: View {
                 itemGroup(issues.items, empty: "No open issues")
                 moreItems(issues, pages: $issuePages)
             case .actions:
-                Button("Run Workflow…", systemImage: "play.fill") { showDispatch = true }
-                    .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
-                    .disabled(store.isDemo || repo.isArchived)
-                if let runsError { Text(runsError).font(.callout).foregroundStyle(.red) }
-                VStack(spacing: 2) {
-                    if runs.isEmpty {
-                        Text("No workflow runs")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                    }
-                    ForEach(runs) { run in
-                        Button { store.open(.run(run)) } label: { RunRow(run: run) }
-                            .buttonStyle(.plain)
-                    }
-                }
-                .card(padding: 6)
+                RepoActionsSection(repo: repo, runs: runs, error: runsError, store: store)
             case .releases:
                 ReleaseList(repo: repo, releases: releases, runs: runs, error: releasesError, store: store,
                             reload: loadReleases)

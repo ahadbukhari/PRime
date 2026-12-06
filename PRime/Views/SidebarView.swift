@@ -10,6 +10,10 @@ struct SidebarView: View {
     @AppStorage("showWorkflowSection") private var showWorkflows = true
     @AppStorage("showProjectSection") private var showProjects = true
     @AppStorage("showClosedProjectSection") private var showClosedProjects = false
+    @AppStorage("showRepoPullRequestSection") private var showRepoPullRequests = true
+    /// Full names of pinned repositories, one per line.
+    @AppStorage("pinnedRepositories") private var pinned = ""
+    @State private var repoFilter = ""
     @Environment(\.openSettings) private var openSettings
 
     private static let tileSize: CGFloat = 22
@@ -57,6 +61,39 @@ struct SidebarView: View {
                     count: store.openCount(.pulls(filter)))
             }
         }
+        pullRequestRepositories
+    }
+
+    /// Repositories with pull requests open, so a click lists just those.
+    @ViewBuilder
+    private var pullRequestRepositories: some View {
+        let busy = store.repos.filter { $0.openPRs > 0 && !$0.isArchived }.sorted { $0.openPRs > $1.openPRs }.prefix(8)
+        if !busy.isEmpty {
+            Section("By Repository", isExpanded: $showRepoPullRequests) {
+                ForEach(busy) { repo in
+                    Button {
+                        store.selection = .pullRequests(.involved)
+                        store.prRepo = repo.fullName
+                    } label: {
+                        HStack {
+                            IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
+                            Text(repo.name).lineLimit(1)
+                            Spacer()
+                            Text("\(repo.openPRs)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(isFiltered(to: repo) ? Color.accentColor.opacity(0.18) : nil)
+                    .help("Pull requests in \(repo.fullName)")
+                }
+            }
+        }
+    }
+
+    private func isFiltered(to repo: Repo) -> Bool {
+        if case .pullRequests = store.selection { return store.prRepo == repo.fullName }
+        return false
     }
 
     private func color(_ filter: PRFilter) -> Color {
@@ -73,19 +110,14 @@ struct SidebarView: View {
     private var code: some View {
         Section("Repositories", isExpanded: $showRepositories) {
             row("All Repositories", "folder.fill", .blue, .repositories, count: store.repos.count)
-            ForEach(recentRepositories) { repo in
-                Label {
-                    Text(repo.name).lineLimit(1)
-                } icon: {
-                    IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
-                }
-                .badge(repo.openPRs)
-                .tag(SidebarSelection.repo(repo))
-                .help(repo.openPRs > 0 ? "\(repo.fullName) · \(repo.openPRs) open pull requests" : repo.fullName)
-                .contextMenu {
-                    Link(destination: repo.url) { Label("Open on GitHub", systemImage: "safari") }
-                    Button("Copy Clone URL", systemImage: "doc.on.doc") { Pasteboard.copy("\(repo.url.absoluteString).git") }
-                }
+            filterField
+            if repoFilter.isEmpty {
+                ForEach(pinnedRepositories) { repoRow($0) }
+                ForEach(recentRepositories) { repoRow($0) }
+            } else {
+                let matches = store.repos.filter { $0.fullName.localizedCaseInsensitiveContains(repoFilter) }
+                ForEach(matches.prefix(25)) { repoRow($0) }
+                if matches.isEmpty { Text("No match").foregroundStyle(.secondary) }
             }
         }
         Section("Workflows", isExpanded: $showWorkflows) {
@@ -97,10 +129,102 @@ struct SidebarView: View {
         }
     }
 
+    private var filterField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Find a repository", text: $repoFilter)
+                .textFieldStyle(.plain)
+            if !repoFilter.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { repoFilter = "" }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 7))
+        .onSubmit {
+            if let first = store.repos.first(where: { $0.fullName.localizedCaseInsensitiveContains(repoFilter) }) {
+                store.selection = .repo(first)
+                repoFilter = ""
+            }
+        }
+    }
+
+    private var pinnedNames: [String] { pinned.split(separator: "\n").map(String.init) }
+
+    private var pinnedRepositories: [Repo] {
+        pinnedNames.compactMap { name in store.repos.first { $0.fullName == name } }
+    }
+
+    private func isPinned(_ repo: Repo) -> Bool { pinnedNames.contains(repo.fullName) }
+
+    private func togglePin(_ repo: Repo) {
+        var names = pinnedNames
+        if let index = names.firstIndex(of: repo.fullName) { names.remove(at: index) } else { names.append(repo.fullName) }
+        pinned = names.joined(separator: "\n")
+    }
+
+    /// A repository, which when open lists its own sections underneath, so that they are one click away.
+    @ViewBuilder
+    private func repoRow(_ repo: Repo) -> some View {
+        Label {
+            Text(repo.name).lineLimit(1)
+        } icon: {
+            IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
+        }
+        .badge(repo.openPRs)
+        .tag(SidebarSelection.repo(repo))
+        .help(repo.openPRs > 0 ? "\(repo.fullName) · \(repo.openPRs) open pull requests" : repo.fullName)
+        .contextMenu {
+            ForEach(RepoTab.allCases, id: \.self) { tab in
+                Button(tab.rawValue, systemImage: tab.symbol) { open(repo, tab) }
+            }
+            Divider()
+            Button(isPinned(repo) ? "Unpin" : "Pin to Top", systemImage: isPinned(repo) ? "pin.slash" : "pin") { togglePin(repo) }
+            Link(destination: repo.url) { Label("Open on GitHub", systemImage: "safari") }
+            Button("Copy Clone URL", systemImage: "doc.on.doc") { Pasteboard.copy("\(repo.url.absoluteString).git") }
+        }
+        if case .repo(let current) = store.selection, current.id == repo.id {
+            ForEach(RepoTab.allCases, id: \.self) { tab in
+                Button { store.repoTab = tab } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: tab.symbol).frame(width: 16)
+                        Text(tab.rawValue)
+                        Spacer()
+                        if let count = count(of: tab, in: repo), count > 0 {
+                            Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(store.repoTab == tab ? Color.accentColor : .primary)
+                    .fontWeight(store.repoTab == tab ? .semibold : .regular)
+                    .padding(.leading, 28)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .selectionDisabled()
+            }
+        }
+    }
+
+    private func count(of tab: RepoTab, in repo: Repo) -> Int? {
+        switch tab {
+        case .pullRequests: repo.openPRs
+        case .issues: repo.openIssues
+        default: nil
+        }
+    }
+
+    /// Goes to a section of a repository. The page resets its section when it changes, so this sets it after.
+    private func open(_ repo: Repo, _ tab: RepoTab) {
+        store.selection = .repo(repo)
+        store.repoTab = tab
+    }
+
     /// Recently pushed repositories, plus the one on screen if it is older than those.
     private var recentRepositories: [Repo] {
-        var recent = Array(store.repos.filter { !$0.isArchived }.prefix(Self.recentLimit))
-        if case .repo(let current) = store.selection, !recent.contains(where: { $0.id == current.id }) {
+        var recent = Array(store.repos.filter { !$0.isArchived && !isPinned($0) }.prefix(Self.recentLimit))
+        if case .repo(let current) = store.selection, !recent.contains(where: { $0.id == current.id }), !isPinned(current) {
             recent.append(current)
         }
         return recent
@@ -248,6 +372,18 @@ private extension SidebarMode {
         case .activity: .blue
         case .code: .purple
         case .projects: .pink
+        }
+    }
+}
+
+extension RepoTab {
+    var symbol: String {
+        switch self {
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .pullRequests: "arrow.triangle.pull"
+        case .issues: "smallcircle.filled.circle"
+        case .actions: "play.circle"
+        case .releases: "tag"
         }
     }
 }
