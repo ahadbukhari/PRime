@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 1.0.10 - 2026-12-06
+
+- 
+
 ## 1.0.0 - 2026-12-04
 
 - First versioned release

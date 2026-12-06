@@ -79,13 +79,13 @@ To replace itself, PRime runs without the App Sandbox, with the hardened runtime
 
 ## Versioning and releases
 
-PRime uses [semantic versioning](https://semver.org). Pull requests are merged into `develop`, and no workflow runs for them. To ship a version, run **Actions → Prepare release**: it bumps the version on `develop` and opens the pull request into `main`. Merge that pull request and the [release workflow](.github/workflows/build.yml) builds the app, then publishes a `vX.Y.Z` release with the disk image attached. The app offers the update once the image is attached.
+PRime uses [semantic versioning](https://semver.org). Pull requests are merged into `develop`, and no workflow runs for them. To ship a version, do it all from PRime: open a pull request from `develop` into `main` (**New Pull Request**) and merge it, then open the repository's **Releases** tab and click **Make Release**. The tag (for example `v1.1.0`, prefilled as the next patch) sets the app's version. Making the release runs the [release workflow](.github/workflows/build.yml), which builds the app and attaches the disk image. The app offers the update once the image is attached.
 
 The tag may carry a build number (`v1.1.0-20`); without one, the build number is the commit count.
 
 ### Changelog
 
-The workflow writes the release description: the entry for that version in [CHANGELOG.md](CHANGELOG.md), if there is one, followed by the pull requests merged since the previous release. Label a pull request `enhancement`, `bug` or `skip-changelog` to group or hide it.
+Leave the release description empty and the workflow writes it: the entry for that version in [CHANGELOG.md](CHANGELOG.md), if there is one, followed by the pull requests merged since the previous release. Label a pull request `enhancement`, `bug` or `skip-changelog` to group or hide it.
 
 To add hand-written highlights, start the entry before releasing, fill it in and merge it:
 
