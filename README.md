@@ -79,7 +79,7 @@ To replace itself, PRime runs without the App Sandbox, with the hardened runtime
 
 ## Versioning and releases
 
-PRime uses [semantic versioning](https://semver.org). Pull requests are merged into `develop`. Merging builds nothing. To ship a version, open a pull request from `develop` into `main`, merge it, and publish a release on GitHub: **Releases → Draft a new release**, create a tag such as `v1.1.0` on `main`, and publish. The [release workflow](.github/workflows/build.yml) then builds the app with that version and attaches the disk image. The app offers the update once the image is attached.
+PRime uses [semantic versioning](https://semver.org). Pull requests are merged into `develop`. Merging builds nothing. To ship a version, run **Actions → Prepare release**: it bumps the version on `develop`, opens the pull request into `main` and drafts the release. Merge that pull request, then publish the draft. Or do it by hand: open the pull request from `develop` into `main`, merge it, and publish a release on GitHub (**Releases → Draft a new release**, a tag such as `v1.1.0` on `main`). The [release workflow](.github/workflows/build.yml) then builds the app with that version and attaches the disk image. The app offers the update once the image is attached.
 
 The tag may carry a build number (`v1.1.0-20`); without one, the build number is the commit count.
 

@@ -168,13 +168,18 @@ struct RunDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+                    LiveStatus(run: run, jobs: jobs)
                     actions
                     fields
                     Text("Jobs").font(.title3.bold())
                     ForEach(jobs) { job in
-                        JobCard(job: job, startsExpanded: job.state == .failure || job.state == .running) {
-                            logJob = job
-                        }
+                        JobCard(job: job, startsExpanded: job.state == .failure || job.state == .running,
+                                showLog: { logJob = job },
+                                rerun: job.state == .failure && !run.state.isActive ? {
+                                    perform("Re-run of \(job.name) requested.") { [run] in
+                                        try await store.service.rerun(job: job, in: run.repo)
+                                    }
+                                } : nil)
                     }
                     if jobs.isEmpty {
                         if isLoading { ProgressView().frame(maxWidth: .infinity) } else { Text("No jobs").foregroundStyle(.secondary) }
@@ -193,7 +198,9 @@ struct RunDetailView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .sheet(item: $logJob) { LogSheet(job: $0, repo: run.repo, store: store) }
+        .sheet(item: $logJob) { shown in
+            LogSheet(job: jobs.first { $0.id == shown.id } ?? shown, repo: run.repo, store: store)
+        }
         .sheet(isPresented: $showDispatch) {
             DispatchSheet(repo: run.repo, branch: run.head_branch ?? "main", store: store)
         }
@@ -308,7 +315,7 @@ struct RunDetailView: View {
             // After a limit the state shown may be old, or nothing may have been read yet: ask again.
             let isLimited = await store.service.rateStatus().limit(for: [.core]) != nil
             guard run.state.isActive || isLimited else { break }
-            await store.pause(for: 10, using: [.core])
+            await store.pause(for: 5, using: [.core])
         } while !Task.isCancelled
         isLoading = false
     }
@@ -352,11 +359,13 @@ struct RunDetailView: View {
 private struct JobCard: View {
     let job: WorkflowJob
     let showLog: () -> Void
+    let rerun: (() -> Void)?
     @State private var expanded: Bool
 
-    init(job: WorkflowJob, startsExpanded: Bool, showLog: @escaping () -> Void) {
+    init(job: WorkflowJob, startsExpanded: Bool, showLog: @escaping () -> Void, rerun: (() -> Void)?) {
         self.job = job
         self.showLog = showLog
+        self.rerun = rerun
         _expanded = State(initialValue: startsExpanded)
     }
 
@@ -371,13 +380,15 @@ private struct JobCard: View {
                         IconTile(symbol: job.state.symbol, color: job.state.color, size: 24)
                         Text(job.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                         Spacer()
-                        if let time = elapsed(from: job.started_at, to: job.completed_at) {
-                            Text(time).font(.caption).foregroundStyle(.secondary)
-                        }
+                        Elapsed(from: job.started_at, to: job.completed_at, isLive: job.state.isActive)
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                if let rerun {
+                    Button("Re-run", systemImage: "arrow.counterclockwise", action: rerun).controlSize(.small)
+                }
                 Button("Log", systemImage: "text.alignleft", action: showLog)
                     .controlSize(.small)
                     .disabled(job.state == .queued || job.state == .skipped)
@@ -388,20 +399,127 @@ private struct JobCard: View {
                 ForEach(job.steps ?? []) { step in
                     Rectangle().fill(Theme.line).frame(height: 1)
                     HStack(spacing: 10) {
-                        Image(systemName: step.state.symbol)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(step.state.color)
-                            .frame(width: 16)
-                        Text(step.name).font(.system(size: 13)).lineLimit(1)
+                        Group {
+                            if step.state == .running {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: step.state.symbol)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(step.state.color)
+                            }
+                        }
+                        .frame(width: 16)
+                        Text(step.name)
+                            .font(.system(size: 13, weight: step.state == .running ? .semibold : .regular))
+                            .lineLimit(1)
                         Spacer()
+                        if step.state != .queued && step.state != .skipped {
+                            Elapsed(from: step.started_at, to: step.completed_at, isLive: step.state.isActive)
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.leading, 44)
                     .padding(.trailing, 12)
                     .padding(.vertical, 7)
+                    .background(step.state == .running ? RunState.running.color.opacity(0.08) : .clear)
                 }
             }
         }
         .card(padding: 0)
+        // A job that starts or fails while the page is open should open itself.
+        .onChange(of: job.state) { _, state in
+            if state == .running || state == .failure { withAnimation { expanded = true } }
+        }
+    }
+}
+
+/// A time span that counts up each second while `isLive`.
+private struct Elapsed: View {
+    let from: Date?
+    let to: Date?
+    let isLive: Bool
+
+    var body: some View {
+        if isLive, let from {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(elapsed(from: from, to: context.date) ?? "")
+            }
+        } else if let text = elapsed(from: from, to: to) {
+            Text(text)
+        }
+    }
+}
+
+/// Where a run stands: a live clock and how many jobs and steps are done.
+private struct LiveStatus: View {
+    let run: WorkflowRun
+    let jobs: [WorkflowJob]
+
+    private var steps: [WorkflowJob.Step] { jobs.flatMap { $0.steps ?? [] } }
+    private var doneSteps: Int { steps.count { !$0.state.isActive } }
+    private var doneJobs: Int { jobs.count { !$0.state.isActive } }
+    private var current: String? {
+        jobs.first { $0.state == .running }.flatMap { job in
+            job.steps?.first { $0.state == .running }.map { "\(job.name) › \($0.name)" } ?? job.name
+        }
+    }
+
+    var body: some View {
+        if run.state.isActive {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    PulsingDot(color: run.state.color)
+                    Text(run.state == .queued ? "Waiting for a runner" : "Running").font(.headline)
+                    Spacer()
+                    Elapsed(from: run.run_started_at ?? run.created_at, to: nil, isLive: true)
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                }
+                if !steps.isEmpty {
+                    ProgressView(value: Double(doneSteps), total: Double(steps.count))
+                        .tint(run.state.color)
+                }
+                HStack {
+                    Text(jobs.isEmpty ? "Waiting for jobs…" : "\(doneJobs) of \(jobs.count) jobs done · \(doneSteps) of \(steps.count) steps")
+                    Spacer()
+                    if let current { Text(current).lineLimit(1) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .card()
+            .accessibilityElement(children: .combine)
+        } else if !jobs.isEmpty {
+            HStack(spacing: 14) {
+                summary("\(jobs.count { $0.state == .success })", "passed", .success)
+                summary("\(jobs.count { $0.state == .failure })", "failed", .failure)
+                summary("\(jobs.count { $0.state == .cancelled || $0.state == .skipped })", "skipped", .skipped)
+                Spacer()
+                if let time = elapsed(from: run.run_started_at ?? run.created_at, to: run.updated_at) {
+                    Label(time, systemImage: "timer").foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            .card()
+        }
+    }
+
+    private func summary(_ count: String, _ label: String, _ state: RunState) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(state.color).frame(width: 8, height: 8)
+            Text("\(count) \(label)")
+        }
+    }
+}
+
+private struct PulsingDot: View {
+    let color: Color
+    @State private var dim = false
+
+    var body: some View {
+        Circle().fill(color).frame(width: 10, height: 10)
+            .opacity(dim ? 0.3 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+            .onAppear { dim = true }
     }
 }
 
@@ -478,6 +596,7 @@ private struct LogSheet: View {
             HStack {
                 IconTile(symbol: job.state.symbol, color: job.state.color, size: 24)
                 Text(job.name).font(.headline).lineLimit(1)
+                if job.state.isActive { Pill(text: "Live", color: job.state.color) }
                 Spacer()
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
@@ -509,102 +628,30 @@ private struct LogSheet: View {
             }
         }
         .frame(width: 860, height: 560)
-        .task {
+        // Again when the job finishes, so the last lines are not missed.
+        .task(id: job.state.isActive) {
             #if DEBUG
             if store.isDemo {
                 lines = ["Run swift build", "Compiling PRime…", "##[error]Tests failed: 1 of 42", "Process completed with exit code 1."]
                 return
             }
             #endif
-            do {
-                let text = try await store.service.log(for: job, in: repo)
-                // Strip the timestamp GitHub puts in front of every line, and terminal colour codes.
-                lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
-                    String($0).replacing(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s/, with: "").replacing(/\u{1B}\[[0-9;]*m/, with: "")
+            repeat {
+                do {
+                    let text = try await store.service.log(for: job, in: repo)
+                    // Strip the timestamp GitHub puts in front of every line, and terminal colour codes.
+                    lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
+                        String($0).replacing(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s/, with: "").replacing(/\u{1B}\[[0-9;]*m/, with: "")
+                    }
+                    error = nil
+                } catch {
+                    // A job that has only just begun has no log yet.
+                    if lines == nil { self.error = error.localizedDescription }
                 }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
-struct DispatchSheet: View {
-    let repo: String
-    let store: AppStore
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var workflows: [Workflow] = []
-    @State private var workflowID: Int?
-    @State private var branch: String
-    @State private var inputs = ""
-    @State private var isSending = false
-    @State private var error: String?
-
-    init(repo: String, branch: String, store: AppStore) {
-        self.repo = repo
-        self.store = store
-        _branch = State(initialValue: branch)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Run a workflow in \(repo)").font(.title3.bold())
-            Picker("Workflow", selection: $workflowID) {
-                Text("Choose a workflow…").tag(Int?.none)
-                ForEach(workflows) { Text($0.name).tag(Int?.some($0.id)) }
-            }
-            TextField("Branch or tag", text: $branch).textFieldStyle(.roundedBorder)
-            Text("Inputs (optional, one name=value per line)").font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: $inputs)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 80)
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line))
-            Text("Only workflows with a workflow_dispatch trigger can be started manually.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let error { Text(error).font(.callout).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Run Workflow") { send() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(workflowID == nil || branch.isEmpty || isSending || store.isDemo)
-            }
-        }
-        .padding(20)
-        .frame(width: 480)
-        .task {
-            guard !store.isDemo else { return }
-            do {
-                workflows = try await store.service.workflows(in: repo).filter { $0.state == "active" }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    private func send() {
-        guard let workflow = workflows.first(where: { $0.id == workflowID }) else { return }
-        var values: [String: String] = [:]
-        for line in inputs.split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2 else {
-                error = "Write each input as name=value."
-                return
-            }
-            values[parts[0]] = parts[1]
-        }
-        isSending = true
-        Task {
-            do {
-                try await store.service.dispatch(workflow, in: repo, ref: branch, inputs: values)
-                dismiss()
+                guard job.state.isActive else { break }
                 try? await Task.sleep(for: .seconds(3))
-                await store.refresh(everything: false)
-            } catch {
-                self.error = error.localizedDescription
-                isSending = false
-            }
+            } while !Task.isCancelled
         }
     }
 }
+

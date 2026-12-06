@@ -182,6 +182,23 @@ enum DemoData {
         (samplePRs + issues).first { $0.repo == notification.repo && $0.number == notification.number }
     }
 
+    static let workflows = [
+        Workflow(id: 1, name: "CI", path: ".github/workflows/ci.yml", state: "active"),
+        Workflow(id: 2, name: "Deploy", path: ".github/workflows/deploy.yml", state: "active"),
+        Workflow(id: 3, name: "Nightly", path: ".github/workflows/nightly.yml", state: "active"),
+    ]
+
+    /// Only Deploy and Nightly can be started by hand.
+    static func dispatchInputs(for workflow: Workflow) -> [DispatchInput]? {
+        switch workflow.id {
+        case 2: [DispatchInput(name: "environment", description: "Where to deploy", isRequired: true, type: "choice",
+                               options: ["staging", "production"], defaultValue: "staging"),
+                 DispatchInput(name: "dry_run", description: "Build without publishing", type: "boolean", defaultValue: "true")]
+        case 3: []
+        default: nil
+        }
+    }
+
     static func artifacts(for run: WorkflowRun) -> [WorkflowArtifact] {
         guard !run.state.isActive else { return [] }
         return [
