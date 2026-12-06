@@ -51,6 +51,7 @@ struct RepoDetailView: View {
     @State private var itemsRequest = 0
     @State private var runs: [WorkflowRun] = []
     @State private var runsError: String?
+    @State private var prState = PRState.open
     @State private var releases: [RepoRelease] = []
     @State private var releasesError: String?
     @State private var showNewPullRequest = false
@@ -145,11 +146,24 @@ struct RepoDetailView: View {
             case .code:
                 EmptyView()
             case .pullRequests:
-                Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
-                    .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
-                    .disabled(repo.isArchived)
-                itemGroup(prs.items, empty: "No open pull requests")
-                moreItems(prs, pages: $prPages)
+                HStack {
+                    Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
+                        .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
+                        .disabled(repo.isArchived)
+                    Spacer()
+                    Picker("State", selection: $prState) {
+                        ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if prState == .open {
+                    itemGroup(prs.items, empty: "No open pull requests")
+                    moreItems(prs, pages: $prPages)
+                } else {
+                    pastPullRequests
+                }
             case .issues:
                 itemGroup(issues.items, empty: "No open issues")
                 moreItems(issues, pages: $issuePages)
@@ -160,6 +174,28 @@ struct RepoDetailView: View {
                             reload: loadReleases)
             }
         }
+    }
+
+    /// Merged, closed or all pull requests, which a refresh doesn't bring; loaded when asked for.
+    @ViewBuilder
+    private var pastPullRequests: some View {
+        let key = HistoryKey(scope: .repo(repo.fullName), state: prState)
+        let entry = store.history[key]
+        Group {
+            if let entry, entry.isLoaded {
+                itemGroup(entry.items, empty: "No \(prState.rawValue.lowercased()) pull requests")
+                if entry.hasMore {
+                    MoreNotice(message: "\(entry.items.count) loaded.", action: store.canLoadOlder(key) ? "Load older" : nil,
+                               isLoading: entry.isLoading, load: { Task { await store.loadOlder(key) } },
+                               url: store.canLoadOlder(key) ? nil : repo.url.appending(path: "pulls"))
+                }
+            } else if let message = entry?.error {
+                Text(message).font(.callout).foregroundStyle(.red)
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .task(id: prState) { await store.loadHistory(key) }
     }
 
     private func itemGroup(_ items: [WorkItem], empty: String) -> some View {
