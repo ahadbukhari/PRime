@@ -16,7 +16,7 @@ struct ReleaseList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button("New Release…", systemImage: "tag.fill") { showNew = true }
+            Button("Make Release…", systemImage: "tag.fill") { showNew = true }
                 .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
                 .disabled(repo.isArchived)
             if let message = publishError ?? error {
@@ -180,7 +180,7 @@ struct NewReleaseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New release in \(repo.fullName)").font(.title3.bold())
+            Text("Make a release of \(repo.fullName)").font(.title3.bold())
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     Text("Tag")
@@ -199,7 +199,7 @@ struct NewReleaseSheet: View {
             if let tagProblem {
                 Text(tagProblem).font(.caption).foregroundStyle(.red)
             } else if let previous = existing.first(where: { !$0.draft }) {
-                Text("Previous release: \(previous.tag_name). A new tag is created from the target.")
+                Text("Previous release: \(previous.tag_name). The tag is made from \(target), so merge the release pull request first. Making the release builds the app and attaches the disk image.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -213,7 +213,7 @@ struct NewReleaseSheet: View {
                 .font(.body)
                 .frame(height: 170)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line))
-            Text("Markdown. You can leave this empty if a release workflow writes the notes.")
+            Text("Leave this empty and the build writes the notes: the CHANGELOG entry for the version, then the merged pull requests.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("This is a pre-release", isOn: $prerelease)
             Toggle("Set as the latest release", isOn: $latest).disabled(prerelease)
@@ -226,7 +226,7 @@ struct NewReleaseSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Draft") { send(draft: true) }.disabled(!canSend)
-                Button("Publish Release…") { confirming = true }
+                Button("Make Release…") { confirming = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSend)
             }
@@ -234,7 +234,7 @@ struct NewReleaseSheet: View {
         .padding(20)
         .frame(width: 560)
         .confirmationDialog("Publish \(tag)?", isPresented: $confirming) {
-            Button("Publish Release") { send(draft: false) }
+            Button("Make Release") { send(draft: false) }
         } message: {
             Text(publishWarning(repo))
         }
