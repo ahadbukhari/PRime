@@ -55,6 +55,12 @@ jobs:
             echo "::error::v$version is already released. Bump the version."
             exit 1
           fi
+          # Versions only go up: the app updates to the newest release, so a lower number would never be offered.
+          highest=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | sed 's/^v//; s/-.*//' | sort -V | tail -1)
+          if [ -n "$highest" ] && [ "$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -1)" != "$version" ]; then
+            echo "::error::$version is lower than the latest release ($highest). Fix the version in the project or choose a bump."
+            exit 1
+          fi
           if ! grep -q "^## $version " CHANGELOG.md; then
             echo "::warning::CHANGELOG.md has no entry for $version."
           fi
