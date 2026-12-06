@@ -1,8 +1,8 @@
 name: Prepare release
 
 # Run by hand: Actions → Prepare release → Run workflow.
-# It opens a pull request from develop to main and a draft release for the new version.
-# You merge the pull request, then publish the draft; publishing runs the build workflow.
+# It bumps the version and opens a pull request from develop to main.
+# When you merge that pull request, the build workflow builds the app and publishes the release.
 on:
   workflow_dispatch:
     inputs:
@@ -71,17 +71,9 @@ jobs:
           else
             gh pr create --base main --head develop --title "Release $TAG" --body-file notes.md
           fi
-      - name: Draft the release
+      - name: Next steps
         run: |
-          # Empty notes: the build workflow writes the changelog when the release is published.
-          # A draft makes no tag yet, so it can wait for the merge.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --draft --target main
-          else
-            gh release create "$TAG" --draft --target main --title "PRime $VERSION" --notes ""
-          fi
           {
-            echo "### Release $TAG is ready"
-            echo "1. Review and merge the pull request from develop to main."
-            echo "2. Publish the draft release; that builds the app and attaches the disk image."
+            echo "### Release $TAG is ready for review"
+            echo "Merge the pull request from develop to main; that builds the app and publishes the release."
           } >> "$GITHUB_STEP_SUMMARY"
