@@ -45,6 +45,7 @@ nonisolated struct WorkflowRun: Identifiable, Hashable, Sendable, Codable {
     let created_at: Date
     let run_started_at: Date?
     let updated_at: Date
+    var workflow_id: Int? = nil
 
     var repo: String { repository.full_name }
     var workflowName: String { name ?? "Workflow" }
@@ -62,6 +63,8 @@ nonisolated struct WorkflowJob: Identifiable, Hashable, Sendable, Decodable {
         let name: String
         let status: String
         let conclusion: String?
+        var started_at: Date? = nil
+        var completed_at: Date? = nil
         var id: Int { number }
         var state: RunState { RunState(status: status, conclusion: conclusion) }
     }
@@ -106,5 +109,89 @@ nonisolated struct WorkflowArtifact: Identifiable, Hashable, Sendable, Decodable
             number += 1
         }
         return url
+    }
+}
+
+/// One input a workflow asks for when started by hand.
+nonisolated struct DispatchInput: Identifiable, Hashable, Sendable {
+    var name: String
+    var description = ""
+    var isRequired = false
+    /// `string`, `boolean`, `choice`, `number` or `environment`.
+    var type = "string"
+    var options: [String] = []
+    var defaultValue = ""
+
+    var id: String { name }
+}
+
+/// What a workflow file says about being started by hand. A small reader of the YAML, enough for the
+/// `workflow_dispatch` trigger and its inputs; anything it cannot follow it leaves out rather than guesses.
+nonisolated enum DispatchSpec {
+    /// The inputs of the workflow, or nil when it cannot be started by hand.
+    static func inputs(in yaml: String) -> [DispatchInput]? {
+        let lines = yaml.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
+        func indent(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+        func content(_ line: String) -> String {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            if let hash = text.range(of: " #") { text = String(text[..<hash.lowerBound]) }
+            return text.hasPrefix("#") ? "" : text
+        }
+        func value(_ text: String) -> String {
+            var v = text.trimmingCharacters(in: .whitespaces)
+            if v.count >= 2, let first = v.first, first == "\"" || first == "'", v.last == first { v = String(v.dropFirst().dropLast()) }
+            return v
+        }
+        // The lines nested under the line at `index`.
+        func block(after index: Int) -> ArraySlice<String> {
+            let base = indent(lines[index])
+            var end = index + 1
+            while end < lines.count, content(lines[end]).isEmpty || indent(lines[end]) > base { end += 1 }
+            return lines[(index + 1)..<end]
+        }
+
+        guard let start = lines.firstIndex(where: { content($0).hasPrefix("workflow_dispatch") }) else {
+            // `on: workflow_dispatch` or `on: [push, workflow_dispatch]` on one line.
+            return lines.contains { content($0).hasPrefix("on:") && content($0).contains("workflow_dispatch") } ? [] : nil
+        }
+        let body = block(after: start)
+        guard let inputsLine = body.firstIndex(where: { content($0) == "inputs:" }) else { return [] }
+        let inputs = block(after: inputsLine).filter { !content($0).isEmpty }
+        guard let nameIndent = inputs.first.map(indent) else { return [] }
+
+        var result: [DispatchInput] = []
+        var optionsIndent: Int?
+        for line in inputs {
+            let text = content(line)
+            let depth = indent(line)
+            if depth == nameIndent, text.hasSuffix(":") {
+                result.append(DispatchInput(name: value(String(text.dropLast()))))
+                optionsIndent = nil
+            } else if depth > nameIndent, !result.isEmpty {
+                if text.hasPrefix("- "), optionsIndent != nil {
+                    result[result.count - 1].options.append(value(String(text.dropFirst(2))))
+                    continue
+                }
+                guard let colon = text.firstIndex(of: ":") else { continue }
+                let key = String(text[..<colon])
+                let rest = value(String(text[text.index(after: colon)...]))
+                switch key {
+                case "description": result[result.count - 1].description = rest
+                case "required": result[result.count - 1].isRequired = rest == "true"
+                case "type": result[result.count - 1].type = rest
+                case "default": result[result.count - 1].defaultValue = rest
+                case "options":
+                    optionsIndent = depth
+                    if rest.hasPrefix("[") {
+                        result[result.count - 1].options = rest.dropFirst().dropLast().split(separator: ",").map { value(String($0)) }
+                    }
+                default: break
+                }
+            }
+        }
+        for index in result.indices where result[index].type == "choice" && result[index].defaultValue.isEmpty {
+            result[index].defaultValue = result[index].options.first ?? ""
+        }
+        return result
     }
 }

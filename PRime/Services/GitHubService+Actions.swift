@@ -57,6 +57,33 @@ extension GitHubService {
         return destination
     }
 
+    /// The text of a workflow's file on `ref`.
+    func source(of workflow: Workflow, in repo: String, ref: String) async throws -> String {
+        let escaped = ref.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ref
+        var request = try makeRequest("/repos/\(repo)/contents/\(workflow.path)?ref=\(escaped)")
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await send(request)
+        try validate(response, data)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Looks for the run a dispatch started, which GitHub takes a few seconds to create.
+    func startedRun(of workflow: Workflow, in repo: String, since start: Date) async -> WorkflowRun? {
+        for attempt in 0..<8 {
+            try? await Task.sleep(for: .seconds(attempt == 0 ? 2 : 3))
+            if Task.isCancelled { return nil }
+            let found = try? await runs(in: repo, limit: 10).first {
+                $0.workflow_id == workflow.id && $0.event == "workflow_dispatch" && $0.created_at >= start.addingTimeInterval(-10)
+            }
+            if let found { return found }
+        }
+        return nil
+    }
+
+    func rerun(job: WorkflowJob, in repo: String) async throws {
+        try await rest("/repos/\(repo)/actions/jobs/\(job.id)/rerun", method: "POST")
+    }
+
     func rerun(_ run: WorkflowRun, failedOnly: Bool) async throws {
         try await rest("/repos/\(run.repo)/actions/runs/\(run.id)/\(failedOnly ? "rerun-failed-jobs" : "rerun")",
                        method: "POST")
