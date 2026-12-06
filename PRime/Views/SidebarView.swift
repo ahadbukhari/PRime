@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A standard source list, so macOS supplies the translucent material and selection.
-/// The switch between areas sits at its top, where no window width can push it out of sight.
+/// Everything is in one list, in collapsible groups, so any page is a click away.
 struct SidebarView: View {
     let store: AppStore
     let updater: Updater
@@ -27,17 +27,12 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
-            switch store.selection.mode {
-            case .activity: activity
-            case .code: code
-            case .projects: projects
-            }
+            activity
+            code
+            projects
         }
         .listStyle(.sidebar)
         .environment(\.defaultMinListRowHeight, 34)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            AreaSwitcher(store: store)
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 UpdateIndicator(updater: updater)
@@ -314,65 +309,6 @@ struct SidebarView: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-    }
-}
-
-/// Activity, Code and Projects as three labelled buttons.
-private struct AreaSwitcher: View {
-    let store: AppStore
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
-                button(mode, shortcut: index + 1)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
-    }
-
-    private func button(_ mode: SidebarMode, shortcut: Int) -> some View {
-        let isSelected = store.selection.mode == mode
-        let unread = mode == .activity && !isSelected ? store.unreadNotificationCount : 0
-        return Button {
-            store.show(mode)
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: mode.symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isSelected ? .white : mode.color)
-                    .frame(height: 19)
-                Text(mode.rawValue)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isSelected ? .white : .primary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(isSelected ? AnyShapeStyle(mode.color.gradient) : AnyShapeStyle(Color.primary.opacity(0.07)),
-                        in: .rect(cornerRadius: 10))
-            .overlay(alignment: .topTrailing) {
-                if unread > 0 {
-                    Circle().fill(.red).frame(width: 8, height: 8).padding(6)
-                }
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help("\(mode.rawValue) (⌘\(shortcut))")
-        .accessibilityLabel(unread > 0 ? "\(mode.rawValue), \(unread) unread" : mode.rawValue)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-private extension SidebarMode {
-    var color: Color {
-        switch self {
-        case .activity: .blue
-        case .code: .purple
-        case .projects: .pink
-        }
     }
 }
 
