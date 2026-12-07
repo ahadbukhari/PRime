@@ -1,6 +1,6 @@
 import Foundation
 
-// Every request to the GitHub API goes through `send`, which keeps within the rate limits.
+// Every request to the GitHub API goes through `send` or `download`, which sign it and keep within the rate limits.
 
 extension GitHubService {
     /// Sends a request unless GitHub has asked to wait, and notes what the answer says about the limits.
@@ -9,7 +9,12 @@ extension GitHubService {
         -> (Data, URLResponse) {
         let resource = try allow(request)
         let sentWith = tokenNumber
-        let (data, response) = try await session.data(for: request, delegate: delegate)
+        var signed = try await authorize(request)
+        var (data, response) = try await session.data(for: signed, delegate: delegate)
+        if try await shouldRetry(signed, response, sentWith: sentWith) {
+            signed = try await authorize(request)
+            (data, response) = try await session.data(for: signed, delegate: delegate)
+        }
         try note(response, data, for: resource, sentWith: sentWith)
         return (data, response)
     }
@@ -19,7 +24,13 @@ extension GitHubService {
         -> (URL, URLResponse) {
         let resource = try allow(request)
         let sentWith = tokenNumber
-        let (file, response) = try await session.download(for: request, delegate: delegate)
+        var signed = try await authorize(request)
+        var (file, response) = try await session.download(for: signed, delegate: delegate)
+        if try await shouldRetry(signed, response, sentWith: sentWith) {
+            try? FileManager.default.removeItem(at: file)
+            signed = try await authorize(request)
+            (file, response) = try await session.download(for: signed, delegate: delegate)
+        }
         // Only a refusal's short explanation is worth reading.
         let succeeded = (response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
         let explanation = succeeded ? Data() : (try? Data(contentsOf: file)) ?? Data()

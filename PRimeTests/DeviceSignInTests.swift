@@ -11,6 +11,16 @@ private nonisolated final class Pauses: Sendable {
 
 private let codeJSON = #"{"device_code":"device","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#
 
+private func pairJSON(_ access: String, _ refresh: String) -> String {
+    #"{"access_token":"\#(access)","refresh_token":"\#(refresh)","expires_in":28800}"#
+}
+
+private nonisolated final class Renewals: Sendable {
+    private let list = Mutex<[Credential]>([])
+    var all: [Credential] { list.withLock { $0 } }
+    func add(_ credential: Credential) { list.withLock { $0.append(credential) } }
+}
+
 struct DeviceSignInTests {
     private let pauses = Pauses()
 
@@ -45,7 +55,7 @@ struct DeviceSignInTests {
         ])
         let flow = flow(stub)
         let token = try await flow.token(for: try await flow.requestCode())
-        #expect(token == "given-token")
+        #expect(token == Credential("given-token"))
         #expect(pauses.all == [5, 5, 10])
         #expect(stub.requests.last?.json["device_code"] as? String == "device")
     }
@@ -60,6 +70,56 @@ struct DeviceSignInTests {
         let failure = await #expect(throws: GitHubError.self) { try await flow.token(for: code) }
         #expect(failure?.errorDescription == message)
         #expect(stub.requests.count == 2)
+    }
+
+    @Test func keepsTheRefreshTokenOfATokenThatExpires() async throws {
+        let stub = GitHubStub([.json(codeJSON), .json(pairJSON("first", "again"))])
+        let flow = flow(stub)
+        let credential = try await flow.token(for: try await flow.requestCode())
+        #expect(credential.accessToken == "first")
+        #expect(credential.refreshToken == "again")
+        #expect(!credential.isDue)
+        #expect(Credential(stored: credential.stored) == credential)
+        #expect(Credential(stored: "plain") == Credential("plain"))
+    }
+
+    @Test func renewsAnExpiredTokenOnceForRequestsMadeTogether() async throws {
+        let stub = GitHubStub([.json(pairJSON("second", "later")), .json("{}"), .json("{}")])
+        let service = await expired(stub)
+        let saved = Renewals()
+        await service.whenRenewed { saved.add($0) }
+        async let one = service.rest("/one")
+        async let two = service.rest("/two")
+        _ = try await (one, two)
+        #expect(stub.requests.map(\.url.path).first == "/login/oauth/access_token")
+        #expect(stub.requests.count == 3)
+        #expect(stub.requests.first?.json as? [String: String]
+            == ["client_id": DeviceSignIn.appClientID, "grant_type": "refresh_token", "refresh_token": "again"])
+        #expect(stub.requests.dropFirst().allSatisfy { $0.header("Authorization") == "Bearer second" })
+        #expect(saved.all.map(\.refreshToken) == ["later"])
+        #expect(saved.all.first?.session == "mine")
+    }
+
+    @Test func renewsAndRetriesWhenGitHubRefusesTheToken() async throws {
+        let stub = GitHubStub([.json("{}", status: 401), .json(pairJSON("second", "later")), .json("{}")])
+        let service = GitHubService(configuration: stub.configuration)
+        await service.setCredential(Credential("first", refreshToken: "again"))
+        try await service.rest("/one")
+        #expect(stub.requests.last?.header("Authorization") == "Bearer second")
+    }
+
+    @Test func asksToSignInAgainWhenTheRefreshTokenIsRefused() async {
+        let stub = GitHubStub([.json(#"{"error":"bad_refresh_token"}"#)])
+        let service = await expired(stub)
+        let failure = await #expect(throws: GitHubError.self) { try await service.rest("/one") }
+        #expect(failure?.errorDescription == GitHubError.unauthorized.errorDescription)
+        #expect(stub.requests.count == 1)
+    }
+
+    private func expired(_ stub: GitHubStub) async -> GitHubService {
+        let service = GitHubService(configuration: stub.configuration)
+        await service.setCredential(Credential("first", refreshToken: "again", expires: .distantPast, session: "mine"))
+        return service
     }
 
     @Test func givesUpOnACodeThatHasRunOut() async {
