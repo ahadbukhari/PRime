@@ -224,13 +224,15 @@ final class AppStore {
         let lookup = await Task.detached { KeychainHelper.loadToken() }.value
         guard !isSignedIn else { return }
         switch lookup {
-        case .found(let token):
+        case .found(let stored):
+            let credential = Credential(stored: stored)
             let session = generation
-            let owner = SnapshotCache.owner(of: token)
+            let owner = SnapshotCache.owner(of: credential.cacheKey)
             let snapshot = await cache.load(owner: owner)
             // Connecting from Settings meanwhile takes precedence.
             guard session == generation, !isSignedIn else { return }
-            await service.setToken(token)
+            await saveRenewals()
+            await service.setCredential(credential)
             guard session == generation, !isSignedIn else { return }
             keychainError = nil
             cacheOwner = owner
@@ -252,25 +254,43 @@ final class AppStore {
         // and a long one copied from a terminal can arrive wrapped over several lines.
         let token = String(token.filter { !$0.isWhitespace })
         guard !token.isEmpty else { return "Paste a token first." }
+        return await connect(Credential(token))
+    }
+
+    /// The same for what browser sign-in gave.
+    func connect(_ credential: Credential) async -> String? {
         isConnecting = true
         defer { isConnecting = false }
         let candidate = GitHubService()
-        await candidate.setToken(token)
+        await candidate.setCredential(credential)
         do {
             let user = try await candidate.viewer()
             reset()
             cache.clear()
-            guard KeychainHelper.saveToken(token) else { return "Could not save the token to your Keychain." }
-            await service.setToken(token)
+            guard KeychainHelper.saveToken(credential.stored) else { return "Could not save the token to your Keychain." }
+            await saveRenewals()
+            await service.setCredential(credential)
             viewer = user
             keychainError = nil
-            cacheOwner = SnapshotCache.owner(of: token)
+            cacheOwner = SnapshotCache.owner(of: credential.cacheKey)
             isSignedIn = true
             NotificationManager.requestPermission()
             startPolling()
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    private func saveRenewals() async {
+        await service.whenRenewed { [weak self] credential in await self?.keep(credential) }
+    }
+
+    /// On the main actor, like signing out, so a late renewal cannot bring a signed-out token back.
+    private func keep(_ credential: Credential) {
+        guard isSignedIn, cacheOwner == SnapshotCache.owner(of: credential.cacheKey) else { return }
+        if !KeychainHelper.saveToken(credential.stored) {
+            errorMessage = "Could not save the renewed sign-in to your Keychain."
         }
     }
 
