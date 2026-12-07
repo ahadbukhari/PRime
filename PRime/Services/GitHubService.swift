@@ -62,7 +62,11 @@ actor GitHubService {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
-    private var token = ""
+    private var credential = Credential("")
+    private let signIn: DeviceSignIn
+    /// The renewal under way, and the token number it is for. A refresh token works only once.
+    private var renewal: (number: Int, task: Task<Void, any Error>)?
+    private var onRenew: (@Sendable (Credential) async -> Void)?
     /// Goes up with each new token, so that late answers to an old one don't count.
     private(set) var tokenNumber = 0
     var rateTracker = RateLimitTracker()
@@ -76,15 +80,70 @@ actor GitHubService {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
         session = URLSession(configuration: config)
+        signIn = DeviceSignIn(configuration: config)
     }
 
     func setToken(_ token: String) {
-        guard token != self.token else { return }
-        self.token = token
+        setCredential(Credential(token))
+    }
+
+    func setCredential(_ credential: Credential) {
+        guard credential != self.credential else { return }
+        self.credential = credential
         // Limits belong to the account behind the token.
         tokenNumber += 1
         rateTracker = RateLimitTracker()
         publishRateStatus()
+    }
+
+    /// Called with each renewed credential, which has to be saved: the one before it no longer works.
+    func whenRenewed(_ handler: @escaping @Sendable (Credential) async -> Void) {
+        onRenew = handler
+    }
+
+    // MARK: - Renewal
+
+    /// The request with the token to use now, renewed first if it has run out or soon will.
+    func authorize(_ request: URLRequest) async throws -> URLRequest {
+        let number = tokenNumber
+        if credential.isDue { try await renew() }
+        // Never send one account's request with another's token.
+        guard number == tokenNumber else { throw GitHubError.unauthorized }
+        var request = request
+        request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// Whether a refused request is worth sending once more, renewing the token if that is what it takes.
+    func shouldRetry(_ request: URLRequest, _ response: URLResponse, sentWith: Int) async throws -> Bool {
+        guard (response as? HTTPURLResponse)?.statusCode == 401, sentWith == tokenNumber else { return false }
+        // Renewed while this request was on its way.
+        if request.value(forHTTPHeaderField: "Authorization") != "Bearer \(credential.accessToken)" { return true }
+        guard credential.refreshToken != nil else { return false }
+        try await renew()
+        return sentWith == tokenNumber
+    }
+
+    /// Requests that need a new token at the same time share one renewal.
+    private func renew() async throws {
+        if let renewal, renewal.number == tokenNumber { return try await renewal.task.value }
+        guard let refreshToken = credential.refreshToken else { return }
+        let number = tokenNumber
+        // A task of its own, so that a caller who gives up does not lose the new tokens.
+        let task = Task {
+            defer { if renewal?.number == number { renewal = nil } }
+            do {
+                let renewed = try await signIn.renew(refreshToken, session: credential.session)
+                guard number == tokenNumber else { return }
+                credential = renewed
+                await onRenew?(renewed)
+            } catch GitHubError.unauthorized where number == tokenNumber {
+                credential.refreshToken = nil
+                throw GitHubError.unauthorized
+            }
+        }
+        renewal = (number, task)
+        try await task.value
     }
 
     // MARK: - Reads
@@ -362,9 +421,8 @@ actor GitHubService {
     }
 
     func makeRequest(_ path: String) throws -> URLRequest {
-        guard !token.isEmpty, let url = URL(string: apiBase + path) else { throw GitHubError.unauthorized }
+        guard !credential.accessToken.isEmpty, let url = URL(string: apiBase + path) else { throw GitHubError.unauthorized }
         var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("PRime", forHTTPHeaderField: "User-Agent")

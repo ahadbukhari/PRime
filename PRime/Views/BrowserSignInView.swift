@@ -69,10 +69,10 @@ struct BrowserSignInView: View {
                 code = fresh
                 Pasteboard.copy(fresh.userCode)
                 openURL(fresh.verificationURL)
-                let token = try await flow.token(for: fresh)
+                let credential = try await flow.token(for: fresh)
                 try Task.checkCancellation()
                 // Out of this task's reach from here: signing in takes this view away, which cancels it.
-                let failure = await Task { await store.connect(token: token) }.value
+                let failure = await Task { await store.connect(credential) }.value
                 error = failure
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }

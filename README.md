@@ -138,7 +138,7 @@ PRime can also sign in through the browser with GitHub's device flow: it shows a
 2. On the app's page, turn on **Enable Device Flow**.
 3. Put its client ID in `appClientID` in [DeviceSignIn.swift](PRime/Services/DeviceSignIn.swift). The ID is public; don't add a client secret.
 
-It asks for the same scopes as above, and the token it receives is kept in your Keychain like a pasted one.
+It asks for the same scopes as above, and what it receives is kept in your Keychain like a pasted token. If the OAuth app issues tokens that expire (GitHub's default for new apps), PRime keeps the refresh token too and renews the access token by itself.
 
 ## Demo mode
 

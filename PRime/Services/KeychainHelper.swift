@@ -19,9 +19,11 @@ nonisolated enum KeychainHelper {
 
     @discardableResult
     static func saveToken(_ token: String) -> Bool {
+        let value = [kSecValueData as String: Data(token.utf8)]
+        // In place where possible, so there is never a moment with nothing saved.
+        if SecItemUpdate(query as CFDictionary, value as CFDictionary) == errSecSuccess { return true }
         deleteToken()
-        var add = query
-        add[kSecValueData as String] = Data(token.utf8)
+        let add = query.merging(value) { $1 }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
