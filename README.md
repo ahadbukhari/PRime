@@ -69,13 +69,34 @@ Download the disk image from the [latest release](https://github.com/ahadbukhari
 scripts/build-dmg.sh
 ```
 
-PRime is signed to run locally and is not notarized, so macOS blocks a downloaded copy the first time until you allow it in System Settings → Privacy & Security.
+A build without a Developer ID (see [Signing releases](#signing-releases)) is signed to run locally and is not notarized, so macOS blocks a downloaded copy the first time until you allow it in System Settings → Privacy & Security.
 
 ## Updates
 
-Packaged builds check GitHub for a newer release after launch and every six hours (turn this off in Settings). Installing downloads the disk image, checks it against the SHA-256 checksum GitHub publishes, replaces the app and relaunches. Because there is no Apple Developer signature, that checksum and HTTPS are what you are trusting. macOS may ask once after each update to let PRime use its saved Keychain token.
+Packaged builds check GitHub for a newer release after launch and every six hours (turn this off in Settings). Installing downloads the disk image, checks it against the SHA-256 checksum GitHub publishes, replaces the app and relaunches. The updater does not check who signed the download, so that checksum and HTTPS are what you are trusting. Without a Developer ID, macOS may ask once after each update to let PRime use its saved Keychain token.
 
 To replace itself, PRime runs without the App Sandbox, with the hardened runtime enabled.
+
+## Signing releases
+
+The release workflow signs with a Developer ID and notarizes when the repository has these [Actions secrets](https://docs.github.com/actions/security-guides/using-secrets-in-github-actions). It needs an [Apple Developer Program](https://developer.apple.com/programs/) membership.
+
+| Secret | What goes in it |
+| --- | --- |
+| `MACOS_CERTIFICATE` | A **Developer ID Application** certificate and its private key, exported from Keychain Access as a `.p12`, then base64 encoded |
+| `MACOS_CERTIFICATE_PASSWORD` | The password you gave that `.p12` |
+| `NOTARY_KEY` | The contents of an App Store Connect team API key (`.p8`) |
+| `NOTARY_KEY_ID` | That key's ID |
+| `NOTARY_ISSUER_ID` | The issuer ID shown above the list of keys |
+
+1. In Xcode, open **Settings → Accounts**, select your team, then **Manage Certificates… → + → Developer ID Application**.
+2. In Keychain Access, under **My Certificates**, export that certificate as a `.p12` with a password.
+3. Run `base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE`, then `gh secret set MACOS_CERTIFICATE_PASSWORD`.
+4. In App Store Connect, open **Users and Access → Integrations → App Store Connect API**, create a team key with the **Developer** role and download it.
+5. Run `gh secret set NOTARY_KEY < AuthKey_XXXX.p8`, then `gh secret set NOTARY_KEY_ID` and `gh secret set NOTARY_ISSUER_ID`.
+6. Delete the exported `.p12`, and keep the `.p8` somewhere safe.
+
+The first update to a signed build asks for the Keychain once more; choose **Always Allow**.
 
 ## Versioning and releases
 
