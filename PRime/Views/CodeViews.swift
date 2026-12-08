@@ -14,6 +14,11 @@ struct CodeBrowserView: View {
                     .headerButtonStyle()
                     .help("Copy path")
             }
+            RepoSectionBar(repo: location.repo, selection: .code) { tab in
+                guard tab != .code else { return }
+                store.browse(store.codeRoot(of: location.repo))
+                store.repoTab = tab
+            }
             ScrollView {
                 Group {
                     if location.isDirectory {
@@ -315,13 +320,8 @@ private struct CodeFileView: View {
     let location: CodeLocation
     let store: AppStore
 
-    private struct Content {
-        var file: CodeFile
-        var lines: [String]
-        var colors: [[SyntaxSpan]]
-    }
-
-    @State private var content: Content?
+    @State private var refreshedContent: CodeFileContent?
+    private var content: CodeFileContent? { refreshedContent ?? store.code.files[location] }
     @State private var error: String?
     @State private var showsSource = false
 
@@ -340,11 +340,7 @@ private struct CodeFileView: View {
         }
         .task {
             do {
-                let file = try await store.file(location)
-                let lines = file.lines
-                let path = location.path
-                let colors = await Task.detached { SyntaxHighlighter.colors(forFile: lines, path: path) }.value
-                content = Content(file: file, lines: lines, colors: colors)
+                refreshedContent = try await store.loadFileContent(location)
                 error = nil
             } catch is CancellationError {
             } catch {
@@ -353,7 +349,7 @@ private struct CodeFileView: View {
         }
     }
 
-    private func card(_ content: Content) -> some View {
+    private func card(_ content: CodeFileContent) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 if isMarkdown && content.file.text != nil {
@@ -399,13 +395,13 @@ private struct CodeFileView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
     }
 
-    private func summary(_ content: Content) -> String {
+    private func summary(_ content: CodeFileContent) -> String {
         let size = Int64(content.file.size).formatted(.byteCount(style: .file))
         return content.file.text == nil ? size : "\(counted(content.lines.count, "line")) · \(size)"
     }
 
     @ViewBuilder
-    private func contents(_ content: Content) -> some View {
+    private func contents(_ content: CodeFileContent) -> some View {
         if let data = content.file.image, let image = NSImage(data: data) {
             Image(nsImage: image)
                 .resizable()
@@ -439,7 +435,7 @@ private struct CodeFileView: View {
         }
     }
 
-    private func line(_ content: Content, _ index: Int) -> some View {
+    private func line(_ content: CodeFileContent, _ index: Int) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Text("\(index + 1)")
                 .foregroundStyle(.tertiary)

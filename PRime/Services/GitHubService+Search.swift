@@ -8,6 +8,33 @@ nonisolated private struct SearchPayload: Encodable {
 }
 
 extension GitHubService {
+    func resolve(_ reference: QuickReference) async throws -> GitHubSearchResults {
+        nonisolated struct Response: Decodable {
+            let repository: Repository?
+            nonisolated struct Repository: Decodable {
+                let item: ItemDTO?
+            }
+        }
+        let variables = ["owner": reference.owner, "name": reference.name]
+        guard let number = reference.number else {
+            nonisolated struct RepoResponse: Decodable { let repository: RepoDTO? }
+            let query = """
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) { \(Query.repoFields) }
+            }
+            """
+            let repo = try await graphQL(query, variables, as: RepoResponse.self).repository?.model
+            return GitHubSearchResults(repos: [repo].compactMap { $0 })
+        }
+        let query = """
+        query($owner: String!, $name: String!) {
+          repository(owner: $owner, name: $name) { item: issueOrPullRequest(number: \(number)) { \(Query.itemFields) } }
+        }
+        """
+        let item = try await graphQL(query, variables, as: Response.self).repository?.item?.model
+        return GitHubSearchResults(items: [item].compactMap { $0 }.filter(reference.matches))
+    }
+
     /// Throws `SearchLimited` when GitHub asks to wait.
     func searchEverything(_ text: String) async throws -> GitHubSearchResults {
         nonisolated struct Reference: Decodable { let issueOrPullRequest: ItemDTO? }

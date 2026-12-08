@@ -7,6 +7,7 @@ struct QuickOpenState {
     var seenItems: [String: WorkItem] = [:]
     /// Repositories opened from a search, by "owner/name".
     var seenRepos: [String: Repo] = [:]
+    var recent: [QuickResult] = []
     var budget = SearchBudget()
     /// Recent answers by query, so retyping costs no search.
     var answers: [String: (results: GitHubSearchResults, date: Date)] = [:]
@@ -37,9 +38,91 @@ extension AppStore {
     /// Every pull request and issue in memory. The lists a refresh keeps current come first.
     var loadedItems: [WorkItem] {
         let sources = [PRFilter.allCases.flatMap { pullRequests[$0] ?? [] }, issues,
-                       history.values.flatMap(\.items), Array(quickOpen.seenItems.values)]
+                       history.values.flatMap(\.items), Array(quickOpen.seenItems.values),
+                       quickOpen.recent.compactMap { if case .item(let item) = $0 { item } else { nil } }]
         var seen: Set<String> = []
         return sources.joined().filter { $0.kind != .draft && seen.insert($0.id).inserted }
+    }
+
+    var currentRepositoryName: String? {
+        for route in path.reversed() + [selected].compactMap({ $0 }) {
+            switch route {
+            case .repo(let repo): return repo.fullName
+            case .code(let location): return location.repo.fullName
+            case .item(let item) where !item.repo.isEmpty: return item.repo
+            default: continue
+            }
+        }
+        if case .repo(let repo) = selection { return repo.fullName }
+        return nil
+    }
+
+    func recordQuickVisit() {
+        let result: QuickResult
+        switch path.last ?? selected {
+        case .item(let item) where item.kind != .draft: result = .item(item)
+        case .repo(let repo): result = .repo(repo)
+        case .code(let location): result = .code(location)
+        case nil:
+            guard case .repo(let repo) = selection else { return }
+            result = .repo(repo)
+        default: return
+        }
+        guard quickOpen.recent.first != result else { return }
+        quickOpen.recent.removeAll { $0.id == result.id }
+        quickOpen.recent.insert(result, at: 0)
+        if quickOpen.recent.count > 12 { quickOpen.recent.removeLast() }
+    }
+
+    func exactMatch(_ reference: QuickReference) -> GitHubSearchResults {
+        if reference.number != nil {
+            return GitHubSearchResults(items: Array(loadedItems.lazy.filter(reference.matches).prefix(1)))
+        }
+        return GitHubSearchResults(repos: Array(loadedRepos.lazy.filter {
+            $0.fullName.caseInsensitiveCompare(reference.repo) == .orderedSame
+        }.prefix(1)))
+    }
+
+    func resolveQuickReference(_ reference: QuickReference) async throws -> GitHubSearchResults {
+        let local = exactMatch(reference)
+        if isDemo || !local.items.isEmpty || !local.repos.isEmpty { return local }
+        let session = generation
+        let result = try await service.resolve(reference)
+        try Task.checkCancellation()
+        guard session == generation else { throw CancellationError() }
+        return result
+    }
+
+    func quickPages(_ query: String) -> [QuickResult] {
+        let words = QuickMatch.words(query)
+        return QuickPage.allCases.filter { page in
+            let searchable = "\(page.rawValue) \(page.aliases)".lowercased()
+            return words.allSatisfy { searchable.contains($0) }
+        }.map(QuickResult.page)
+    }
+
+    func quickFiles(_ query: String) -> [QuickResult] {
+        let words = QuickMatch.words(query)
+        guard !words.isEmpty else { return [] }
+        let currentRepo = currentRepositoryName
+        let phrase = words.joined(separator: " ")
+        var matches: [(location: CodeLocation, rank: Int)] = []
+        for (folder, listing) in code.folders where codeRoot(of: folder.repo).ref == folder.ref {
+            for entry in listing.entries {
+                let path = entry.path.lowercased()
+                guard words.allSatisfy({ path.contains($0) }) else { continue }
+                var location = folder
+                location.path = entry.path
+                location.isDirectory = entry.kind == .folder
+                let exact = path == phrase || entry.name.lowercased() == phrase
+                let rank = (exact ? 2 : 0) + (folder.repo.fullName == currentRepo ? 1 : 0)
+                matches.append((location, rank))
+            }
+        }
+        return matches.sorted {
+            if $0.rank != $1.rank { return $0.rank > $1.rank }
+            return ($0.location.repo.fullName, $0.location.path) < ($1.location.repo.fullName, $1.location.path)
+        }.prefix(12).map { .code($0.location) }
     }
 
     /// The best loaded matches. With nothing typed, the latest ones.
@@ -95,6 +178,22 @@ extension AppStore {
     func jump(to result: QuickResult) {
         quickOpen.isShown = false
         switch result {
+        case .page(let page):
+            let target: SidebarSelection = switch page {
+            case .overview: .overview
+            case .inbox: .notifications
+            case .pullRequests: .pullRequests(.involved)
+            case .reviewRequests: .pullRequests(.reviewRequested)
+            case .issues: .issues
+            case .repositories: .repositories
+            case .actions: .workflows(.all)
+            case .projects: .projects
+            }
+            if selection == target { path = [] }
+            else { selection = target }
+        case .code(let location):
+            repoTab = .code
+            browse(location)
         case .repo(let repo):
             if !repos.contains(where: { $0.fullName == repo.fullName }) { quickOpen.seenRepos[repo.fullName] = repo }
             if case .repo(let current) = selection, current.id == repo.id {

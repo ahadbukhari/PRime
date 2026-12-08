@@ -63,21 +63,25 @@ struct PRimeApp: App {
     }
 }
 
-/// ⌘K from anywhere in the app, bringing the main window forward first.
+/// Quick Open from anywhere in the app, bringing the main window forward first.
 private struct QuickOpenCommands: Commands {
     let store: AppStore
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .toolbar) {
-            Button("Quick Open…") {
-                // A sheet has the window to itself.
-                guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
-                showMainWindow(openWindow)
-                store.toggleQuickOpen()
-            }
-            .keyboardShortcut("k", modifiers: .command)
-            .disabled(!store.isSignedIn)
+            Button("Search and Navigate…", action: showSearch)
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(!store.isSignedIn)
+            Button("Quick Open…", action: showSearch)
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(!store.isSignedIn)
         }
+    }
+
+    private func showSearch() {
+        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+        showMainWindow(openWindow)
+        store.toggleQuickOpen()
     }
 }

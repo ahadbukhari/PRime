@@ -6,6 +6,7 @@ struct RepoActionsSection: View {
     let runs: [WorkflowRun]
     let error: String?
     let store: AppStore
+    var isLoadingRuns = false
 
     private enum Startable { case checking, yes, no }
 
@@ -53,7 +54,9 @@ struct RepoActionsSection: View {
                 }
             }
             VStack(spacing: 2) {
-                if shownRuns.isEmpty {
+                if isLoadingRuns {
+                    ProgressView().frame(maxWidth: .infinity).padding(10)
+                } else if shownRuns.isEmpty {
                     Text(runs.isEmpty ? "No workflow runs" : "No runs match")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

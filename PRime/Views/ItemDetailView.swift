@@ -1,10 +1,13 @@
+import OSLog
 import SwiftUI
 
 struct ItemDetailView: View {
     let store: AppStore
+    private static let performance = Logger(subsystem: "io.github.ahadbukhari.PRime", category: "Performance")
 
     @State private var item: WorkItem
     @State private var detail: ItemDetail?
+    @State private var showingCachedDetail = false
     @State private var tab = 0
     @State private var comment = ""
     @State private var preview = false
@@ -35,7 +38,7 @@ struct ItemDetailView: View {
 
     private var isOwn: Bool { item.author == store.viewer?.login }
     private var isOpen: Bool { item.state == .open }
-    private var canAct: Bool { detail != nil && !isActing && !store.isDemo }
+    private var canAct: Bool { detail != nil && !showingCachedDetail && !isActing && !store.isDemo }
     private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftCount: Int { store.reviewDrafts[item.id]?.comments.count ?? 0 }
 
@@ -58,7 +61,7 @@ struct ItemDetailView: View {
                 Avatar(url: item.authorAvatar, login: item.repo.isEmpty ? item.author : item.repo, size: 20)
                 Text(item.reference).lineLimit(1)
             } actions: {
-                if isActing { ProgressView().controlSize(.small) }
+                if isActing || (showingCachedDetail && isLoading) { ProgressView().controlSize(.small) }
                 if item.kind != .draft && item.state != .merged {
                     Button(isOpen ? "Close" : "Reopen", systemImage: isOpen ? "xmark.circle" : "arrow.uturn.backward.circle") {
                         if isOpen {
@@ -79,6 +82,10 @@ struct ItemDetailView: View {
                         .foregroundStyle(failed ? .red : .green)
                     Text(message)
                     Spacer()
+                    if failed && showingCachedDetail {
+                        Button("Retry") { Task { if await load() { self.message = nil } } }
+                            .disabled(isLoading)
+                    }
                     Button("Dismiss") { self.message = nil }
                 }
                 .padding(10)
@@ -108,11 +115,11 @@ struct ItemDetailView: View {
             } else {
                 filesHeader
                 FilesView(item: item, model: files, isLoading: isLoading, detail: detail, paging: paging,
-                          review: diffReview) {
+                          filePages: depth.filePages, review: diffReview) {
                     show($0, failed: true)
                 }
             }
-            if item.kind == .pullRequest && detail != nil && (tab == 1 || draftCount > 0) {
+            if item.kind == .pullRequest && detail != nil && !showingCachedDetail && (tab == 1 || draftCount > 0) {
                 ReviewBar(count: draftCount) {
                     store.clearDrafts(of: item)
                     composer.close()
@@ -158,7 +165,7 @@ struct ItemDetailView: View {
                 perform("Closed #\(item.number).") { [item] in try await store.service.setState(item, open: false) }
             }
         }
-        .task { await load() }
+        .task { await openDetail() }
         .onChange(of: tab) { if tab == 0 { store.isDetailExpanded = false } }
         .onDisappear { store.isDetailExpanded = false }
     }
@@ -463,7 +470,8 @@ struct ItemDetailView: View {
         // Quoting writes into the comment box, which the diff doesn't show.
         actions.quote = nil
         return DiffReview(item: item, store: store, composer: composer, threads: detail?.threads ?? [],
-                          canWrite: detail != nil, canPost: canAct, actions: actions) { range, body in
+                          canWrite: detail != nil && !showingCachedDetail, canPost: canAct,
+                          canMarkViewed: !showingCachedDetail, actions: actions) { range, body in
             perform("Comment posted.", then: { composer.close() }) { [item] in
                 try await store.service.postLineComment(item, range: range, body: body)
             }
@@ -545,6 +553,57 @@ struct ItemDetailView: View {
         commentFocused = true
     }
 
+    private func openDetail() async {
+        guard item.kind == .pullRequest else {
+            await load()
+            return
+        }
+        let id = item.id
+        let session = store.generation
+        let position = store.reviewPositions[id]
+        if let position, position.path != nil { depth.filePages = position.filePages }
+
+        let started = ContinuousClock.now
+        var resumed = false
+        if detail == nil, let cached = store.pullRequestDetails[id] {
+            apply(cached)
+            showingCachedDetail = true
+            resumed = resumeReview(at: position?.path)
+            if !store.isDemo {
+                Self.logOpen("cached details applied", since: started, filePages: depth.filePages)
+            }
+        }
+        let loaded = await load()
+        guard !Task.isCancelled, session == store.generation, loaded, detail != nil else { return }
+        if !store.isDemo {
+            Self.logOpen(position == nil ? "first open refreshed" : "repeat open refreshed",
+                         since: started, filePages: depth.filePages)
+        }
+        if !resumed, !resumeReview(at: position?.path) {
+            store.reviewPositions[id] = ReviewPosition()
+        }
+    }
+
+    private func resumeReview(at path: String?) -> Bool {
+        guard let path, let file = files.files.first(where: { $0.filename == path })
+            ?? files.files.first(where: { $0.previous_filename == path }) else { return false }
+        files.reveal(file.filename)
+        tab = 1
+        return true
+    }
+
+    private func apply(_ loaded: ItemDetail) {
+        detail = loaded
+        item = loaded.item
+        files.update(files: loaded.files, viewed: loaded.viewed)
+    }
+
+    private static func logOpen(_ stage: String, since start: ContinuousClock.Instant, filePages: Int) {
+        let elapsed = start.duration(to: .now).components
+        let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        performance.info("Pull request \(stage, privacy: .public) in \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms (\(filePages, privacy: .public) file pages requested)")
+    }
+
     /// False when GitHub couldn't be read.
     @discardableResult
     private func load() async -> Bool {
@@ -560,14 +619,23 @@ struct ItemDetailView: View {
         #endif
         loadRequest += 1
         let request = loadRequest
+        let session = store.generation
         isLoading = true
         defer { if request == loadRequest { isLoading = false } }
         do {
             let loaded = try await store.service.detail(for: item, depth: depth)
-            guard request == loadRequest else { return true }
-            detail = loaded
-            item = loaded.item
-            files.update(files: loaded.files, viewed: loaded.viewed)
+            try Task.checkCancellation()
+            guard request == loadRequest, session == store.generation else { return false }
+            apply(loaded)
+            showingCachedDetail = false
+            if item.kind == .pullRequest {
+                let patchBytes = loaded.files.reduce(0) { $0 + ($1.patch?.utf8.count ?? 0) }
+                if patchBytes <= 4_000_000 {
+                    store.pullRequestDetails.store(loaded, for: item.id)
+                } else {
+                    store.pullRequestDetails.remove(item.id)
+                }
+            }
             return true
         } catch {
             if !Task.isCancelled { show(error.localizedDescription, failed: true) }
@@ -582,7 +650,7 @@ struct ItemDetailView: View {
 
     private func perform(_ success: String, clearsComment: Bool = false, reloadsOnFailure: Bool = false,
                          then: (() -> Void)? = nil, _ action: @escaping () async throws -> Void) {
-        guard !isActing else { return }
+        guard !isActing, !showingCachedDetail else { return }
         isActing = true
         message = nil
         Task {

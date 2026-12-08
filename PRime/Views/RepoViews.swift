@@ -38,6 +38,16 @@ struct RepoCard: View {
     }
 }
 
+struct RepoListPreferences {
+    var pullState = PRState.open
+    var issueState = PRState.open
+    var pullFilters = RepoItemFilters()
+    var issueFilters = RepoItemFilters()
+    var pullPages = 1
+    var issuePages = 1
+    var offsets: [HistoryKey: CGFloat] = [:]
+}
+
 struct RepoDetailView: View {
     let repo: Repo
     @Bindable var store: AppStore
@@ -51,21 +61,74 @@ struct RepoDetailView: View {
     @State private var itemsRequest = 0
     @State private var runs: [WorkflowRun] = []
     @State private var runsError: String?
-    @State private var prState = PRState.open
+    @State private var preferences: RepoListPreferences
+    @State private var scroll = ScrollPosition()
+    @State private var scrollOffset: CGFloat = 0
+    @State private var filtersPresented = false
+    @State private var filterDraft = RepoItemFilters()
     @State private var releases: [RepoRelease] = []
     @State private var releasesError: String?
     @State private var showNewPullRequest = false
-    @State private var isLoading = true
+    @State private var showNewIssue = false
+    @State private var itemsLoaded: LoadKey?
+    @State private var runsLoaded: LoadKey?
+    @State private var releasesLoaded: LoadKey?
     @State private var error: String?
+
+    init(repo: Repo, store: AppStore) {
+        self.repo = repo
+        self.store = store
+        let saved = store.repoLists[repo.id] ?? RepoListPreferences()
+        _preferences = State(initialValue: saved)
+        _prPages = State(initialValue: saved.pullPages)
+        _issuePages = State(initialValue: saved.issuePages)
+    }
+
+    private var listKey: HistoryKey? {
+        switch store.repoTab {
+        case .pullRequests: HistoryKey(scope: .repo(repo.fullName), state: preferences.pullState, filters: preferences.pullFilters)
+        case .issues: HistoryKey(scope: .repoIssues(repo.fullName), state: preferences.issueState, filters: preferences.issueFilters)
+        default: nil
+        }
+    }
+
+    private var usesOpenList: Bool {
+        listKey.map { $0.state == .open && $0.filters.isEmpty } ?? false
+    }
+
+    private var visibleList: HistoryKey? {
+        guard let listKey else { return nil }
+        let loaded = usesOpenList ? itemsLoaded != nil : store.history[listKey]?.isLoaded == true
+        return loaded ? listKey : nil
+    }
+
+    private struct LoadKey: Equatable {
+        let active: Bool
+        let updated: Date?
+    }
+
+    private var webURL: URL {
+        switch store.repoTab {
+        case .code: store.codeRoot(of: repo).webURL
+        case .pullRequests: repo.url.appending(path: "pulls")
+        case .issues: repo.url.appending(path: "issues")
+        case .actions: repo.url.appending(path: "actions")
+        case .releases: repo.url.appending(path: "releases")
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailBar(store: store, url: repo.url) {
+            DetailBar(store: store, url: webURL) {
                 Image(systemName: repo.isPrivate ? "lock.fill" : "globe")
-                Text(repo.owner)
+                Text(repo.fullName)
+                    .lineLimit(1)
             } actions: {
                 if repo.isArchived { Pill(text: "Archived", color: .orange) }
             }
+            RepoSectionBar(repo: repo, selection: store.repoTab,
+                           pullCount: itemsLoaded == nil ? repo.openPRs : prs.count,
+                           issueCount: itemsLoaded == nil ? repo.openIssues : issues.count) { store.repoTab = $0 }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 18) {
@@ -77,22 +140,30 @@ struct RepoDetailView: View {
                             facts
                         }
                     }
-                    // In a narrow pane the counts make way, so that nothing is pushed off the edge.
-                    ViewThatFits(in: .horizontal) {
-                        sections(counted: true)
-                        sections(counted: false)
-                    }
-                    .frame(maxWidth: 560)
-                    if let error {
-                        Text(error).font(.callout).foregroundStyle(.red)
-                    }
                     content
                 }
                 .padding(24)
                 .frame(maxWidth: 860)
                 .frame(maxWidth: .infinity)
             }
+            .scrollPosition($scroll)
+            .onScrollGeometryChange(for: CGFloat.self) {
+                max(0, $0.contentOffset.y + $0.contentInsets.top)
+            } action: { _, offset in scrollOffset = offset }
+            .onChange(of: store.repoTab) { _, _ in
+                if listKey == nil { scroll.scrollTo(edge: .top) }
+            }
+            .task(id: visibleList) {
+                guard let key = visibleList else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scroll.scrollTo(y: preferences.offsets[key] ?? 0)
+            }
         }
+        .onChange(of: preferences.pullState) { savePreferences() }
+        .onChange(of: preferences.issueState) { savePreferences() }
+        .onChange(of: preferences.pullFilters) { savePreferences() }
+        .onChange(of: preferences.issueFilters) { savePreferences() }
         .sheet(isPresented: $showNewPullRequest) {
             NewPullRequestSheet(initial: repo, store: store) { item in
                 prs.items.insert(item, at: 0)
@@ -100,19 +171,31 @@ struct RepoDetailView: View {
                 store.open(.item(item))
             }
         }
-        .task(id: store.lastUpdated) { await load() }
-    }
-
-    private func sections(counted: Bool) -> some View {
-        func title(_ name: String, _ count: Int) -> String { counted ? "\(name) (\(count))" : name }
-        return Picker("Section", selection: $store.repoTab) {
-            Text("Code").tag(RepoTab.code)
-            Text(title("PRs", prs.count)).tag(RepoTab.pullRequests)
-            Text(title("Issues", issues.count)).tag(RepoTab.issues)
-            Text(title("Actions", runs.count)).tag(RepoTab.actions)
-            Text(title("Releases", releases.count)).tag(RepoTab.releases)
+        .sheet(isPresented: $showNewIssue) {
+            NewIssueSheet(initial: repo, store: store)
         }
-        .segmentedStyle(fill: true)
+        .task(id: LoadKey(active: usesOpenList, updated: store.lastUpdated)) {
+            let key = LoadKey(active: true, updated: store.lastUpdated)
+            guard usesOpenList, itemsLoaded != key else { return }
+            do {
+                try await loadItems()
+                try Task.checkCancellation()
+                itemsLoaded = key
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+        .task(id: LoadKey(active: store.repoTab == .actions || store.repoTab == .releases,
+                          updated: store.lastUpdated)) {
+            let key = LoadKey(active: true, updated: store.lastUpdated)
+            guard (store.repoTab == .actions || store.repoTab == .releases), runsLoaded != key else { return }
+            await loadRuns(key)
+        }
+        .task(id: LoadKey(active: store.repoTab == .releases, updated: store.lastUpdated)) {
+            let key = LoadKey(active: true, updated: store.lastUpdated)
+            guard store.repoTab == .releases, releasesLoaded != key else { return }
+            await loadReleases()
+        }
     }
 
     /// Language, stars, forks and visibility on one line, so the files start near the top.
@@ -136,70 +219,139 @@ struct RepoDetailView: View {
 
     @ViewBuilder
     private var content: some View {
-        // The files load on their own, without waiting for the other tabs.
-        if store.repoTab == .code {
+        switch store.repoTab {
+        case .code:
             CodeFolderView(location: store.codeRoot(of: repo), store: store)
-        } else if isLoading {
-            ProgressView().frame(maxWidth: .infinity)
-        } else {
-            switch store.repoTab {
-            case .code:
-                EmptyView()
-            case .pullRequests:
-                HStack {
-                    Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
-                        .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
-                        .disabled(repo.isArchived)
-                    Spacer()
-                    Picker("State", selection: $prState) {
-                        ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+        case .pullRequests:
+            HStack {
+                Button("New Pull Request…", systemImage: "arrow.triangle.pull") { showNewPullRequest = true }
+                    .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
+                    .disabled(repo.isArchived)
+                Spacer()
+                filterButton($preferences.pullFilters)
+                Picker("State", selection: $preferences.pullState) {
+                    ForEach(PRState.allCases) { Text($0.rawValue).tag($0) }
                 }
-                if prState == .open {
-                    itemGroup(prs.items, empty: "No open pull requests")
-                    moreItems(prs, pages: $prPages)
-                } else {
-                    pastPullRequests
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            if usesOpenList {
+                openItems(prs, pages: $prPages, empty: "No open pull requests")
+            } else if let listKey {
+                searchedItems(listKey, noun: "pull requests")
+            }
+        case .issues:
+            HStack {
+                Button("New Issue…", systemImage: "plus") { showNewIssue = true }
+                    .buttonStyle(ActionStyle(color: Color(hex: "1F8F45")))
+                    .disabled(repo.isArchived)
+                Spacer()
+                filterButton($preferences.issueFilters)
+                Picker("State", selection: $preferences.issueState) {
+                    Text("Open").tag(PRState.open)
+                    Text("Closed").tag(PRState.closed)
                 }
-            case .issues:
-                itemGroup(issues.items, empty: "No open issues")
-                moreItems(issues, pages: $issuePages)
-            case .actions:
-                RepoActionsSection(repo: repo, runs: runs, error: runsError, store: store)
-            case .releases:
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            if usesOpenList {
+                openItems(issues, pages: $issuePages, empty: "No open issues")
+            } else if let listKey {
+                searchedItems(listKey, noun: "issues")
+            }
+        case .actions:
+            RepoActionsSection(repo: repo, runs: runs, error: runsError, store: store,
+                               isLoadingRuns: runsLoaded == nil && runsError == nil)
+        case .releases:
+            if releasesLoaded == nil && releasesError == nil {
+                ProgressView().frame(maxWidth: .infinity)
+            } else {
                 ReleaseList(repo: repo, releases: releases, runs: runs, error: releasesError, store: store,
                             reload: loadReleases)
             }
         }
     }
 
-    /// Merged, closed or all pull requests, which a refresh doesn't bring; loaded when asked for.
+    private func savePreferences() {
+        store.repoLists[repo.id] = preferences
+    }
+
+    private func filterButton(_ filters: Binding<RepoItemFilters>) -> some View {
+        Button(filters.wrappedValue.isEmpty ? "Filters" : "Filters Applied", systemImage: "line.3.horizontal.decrease") {
+            filterDraft = filters.wrappedValue
+            filtersPresented = true
+        }
+        .popover(isPresented: $filtersPresented) {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Author", text: $filterDraft.author, prompt: Text("GitHub username"))
+                TextField("Assignee", text: $filterDraft.assignee, prompt: Text("GitHub username"))
+                TextField("Label", text: $filterDraft.label, prompt: Text("Exact label name"))
+                HStack {
+                    Button("Clear") {
+                        filters.wrappedValue = RepoItemFilters()
+                        filtersPresented = false
+                    }
+                    Spacer()
+                    Button("Apply") {
+                        filters.wrappedValue = filterDraft.normalized
+                        filtersPresented = false
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .padding(14)
+            .frame(width: 285)
+        }
+    }
+
     @ViewBuilder
-    private var pastPullRequests: some View {
-        let key = HistoryKey(scope: .repo(repo.fullName), state: prState)
+    private func searchedItems(_ key: HistoryKey, noun: String) -> some View {
         let entry = store.history[key]
-        Group {
+        VStack(alignment: .leading, spacing: 8) {
+            if let message = entry?.error {
+                Text(message).font(.callout).foregroundStyle(.red)
+            }
             if let entry, entry.isLoaded {
-                itemGroup(entry.items, empty: "No \(prState.rawValue.lowercased()) pull requests")
+                itemGroup(entry.items, empty: "No matching \(noun)")
                 if entry.hasMore {
                     MoreNotice(message: "\(entry.items.count) loaded.", action: store.canLoadOlder(key) ? "Load older" : nil,
                                isLoading: entry.isLoading, load: { Task { await store.loadOlder(key) } },
-                               url: store.canLoadOlder(key) ? nil : repo.url.appending(path: "pulls"))
+                               url: store.canLoadOlder(key) ? nil : webURL)
                 }
-            } else if let message = entry?.error {
-                Text(message).font(.callout).foregroundStyle(.red)
-            } else {
+            } else if entry?.error == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .task(id: prState) { await store.loadHistory(key) }
+        .task(id: SearchLoad(key: key, updated: store.lastUpdated)) { await store.loadHistory(key) }
+    }
+
+    private struct SearchLoad: Equatable {
+        let key: HistoryKey
+        let updated: Date?
     }
 
     private func itemGroup(_ items: [WorkItem], empty: String) -> some View {
-        ItemGroup(items: items, empty: empty, store: store)
+        ItemGroup(items: items, empty: empty, store: store, beforeOpen: {
+            if let listKey { preferences.offsets[listKey] = scrollOffset }
+            savePreferences()
+        })
+    }
+
+    @ViewBuilder
+    private func openItems(_ list: ItemPages, pages: Binding<Int>, empty: String) -> some View {
+        if let error {
+            Text(error).font(.callout).foregroundStyle(.red)
+        }
+        if itemsLoaded != nil {
+            itemGroup(list.items, empty: empty)
+            moreItems(list, pages: pages)
+        } else if error == nil {
+            ProgressView().frame(maxWidth: .infinity)
+        }
     }
 
     @ViewBuilder
@@ -219,6 +371,9 @@ struct RepoDetailView: View {
         Task {
             do {
                 try await loadItems()
+                preferences.pullPages = prPages
+                preferences.issuePages = issuePages
+                savePreferences()
             } catch {
                 pages.wrappedValue -= 1
                 self.error = error.localizedDescription
@@ -245,31 +400,26 @@ struct RepoDetailView: View {
         itemsRequest += 1
         let request = itemsRequest
         let loaded = try await store.service.repoItems(repo, prPages: prPages, issuePages: issuePages)
+        try Task.checkCancellation()
         guard request == itemsRequest else { return }
         (prs, issues) = (loaded.prs, loaded.issues)
         store.remember(prs.items + issues.items)
         error = nil
     }
 
-    private func load() async {
+    private func loadRuns(_ key: LoadKey) async {
         #if DEBUG
         if store.isDemo {
-            try? await loadItems()
             runs = DemoData.runs.filter { $0.repo == repo.fullName }
-            releases = DemoData.releases(in: repo)
-            isLoading = false
+            runsLoaded = key
             return
         }
         #endif
         do {
-            try await loadItems()
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
-        }
-        isLoading = false
-        await loadReleases()
-        do {
-            runs = try await store.service.runs(in: repo.fullName, limit: 30)
+            let loaded = try await store.service.runs(in: repo.fullName, limit: 30)
+            try Task.checkCancellation()
+            runs = loaded
+            runsLoaded = key
             runsError = nil
         } catch {
             if !Task.isCancelled { runsError = error.localizedDescription }
@@ -277,9 +427,19 @@ struct RepoDetailView: View {
     }
 
     private func loadReleases() async {
-        guard !store.isDemo else { return }
+        let key = LoadKey(active: true, updated: store.lastUpdated)
+        #if DEBUG
+        if store.isDemo {
+            releases = DemoData.releases(in: repo)
+            releasesLoaded = key
+            return
+        }
+        #endif
         do {
-            releases = try await store.service.releases(in: repo.fullName)
+            let loaded = try await store.service.releases(in: repo.fullName)
+            try Task.checkCancellation()
+            releases = loaded
+            releasesLoaded = key
             releasesError = nil
         } catch {
             if !Task.isCancelled { releasesError = error.localizedDescription }
@@ -287,8 +447,57 @@ struct RepoDetailView: View {
     }
 }
 
+struct RepoSectionBar: View {
+    let repo: Repo
+    let selection: RepoTab
+    var pullCount: Int? = nil
+    var issueCount: Int? = nil
+    let select: (RepoTab) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(RepoTab.allCases, id: \.self) { tab in
+                    let selected = selection == tab
+                    Button { select(tab) } label: {
+                        HStack(spacing: 6) {
+                            Label(tab.rawValue, systemImage: tab.symbol)
+                            if let count = count(for: tab), count > 0 {
+                                Text(count.formatted())
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .contentShape(.rect)
+                        .overlay(alignment: .bottom) {
+                            if selected { Capsule().fill(Color.accentColor).frame(height: 2) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .scrollIndicators(.never)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1).allowsHitTesting(false) }
+    }
+
+    private func count(for tab: RepoTab) -> Int? {
+        switch tab {
+        case .pullRequests: pullCount ?? repo.openPRs
+        case .issues: issueCount ?? repo.openIssues
+        default: nil
+        }
+    }
+}
+
 struct NewIssueSheet: View {
     let store: AppStore
+    private let initial: Repo?
 
     @Environment(\.dismiss) private var dismiss
     @State private var repoID: String?
@@ -298,11 +507,18 @@ struct NewIssueSheet: View {
     @State private var error: String?
 
     init(initial: Repo?, store: AppStore) {
+        self.initial = initial
         self.store = store
         _repoID = State(initialValue: initial?.id)
     }
 
-    private var targets: [Repo] { store.repos.filter { !$0.isArchived } }
+    private var targets: [Repo] {
+        var repos = store.repos.filter { !$0.isArchived }
+        if let initial, !initial.isArchived, !repos.contains(where: { $0.id == initial.id }) {
+            repos.insert(initial, at: 0)
+        }
+        return repos
+    }
     private var repo: Repo? { targets.first { $0.id == repoID } }
 
     var body: some View {
@@ -354,9 +570,10 @@ struct ItemGroup: View {
     let empty: String
     let store: AppStore
     var grouped = false
+    var beforeOpen: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: 2) {
+        LazyVStack(spacing: 2) {
             if items.isEmpty {
                 Text(empty)
                     .foregroundStyle(.secondary)
@@ -373,7 +590,12 @@ struct ItemGroup: View {
     }
 
     private func row(_ item: WorkItem) -> some View {
-        Button { store.open(.item(item)) } label: { ItemRow(item: item, showsRepo: !grouped) }
+        Button {
+            beforeOpen()
+            store.open(.item(item))
+        } label: {
+            ItemRow(item: item, showsRepo: !grouped)
+        }
             .buttonStyle(.plain)
     }
 }

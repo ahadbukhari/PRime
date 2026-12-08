@@ -41,6 +41,7 @@ struct Location: Equatable {
     var selection: SidebarSelection
     var selected: Route?
     var path: [Route] = []
+    var repoTab = RepoTab.code
 }
 
 /// Back and forward, as in a browser.
@@ -79,7 +80,9 @@ struct NavigationHistory {
 }
 
 extension AppStore {
-    var location: Location { Location(selection: selection, selected: selected, path: path) }
+    var location: Location {
+        Location(selection: selection, selected: selected, path: path, repoTab: repoTab)
+    }
 
     var canGoBack: Bool { !navigation.back.isEmpty || !path.isEmpty }
 
@@ -102,6 +105,7 @@ extension AppStore {
         selection = target.selection
         selected = target.selected
         path = target.path
+        repoTab = target.repoTab
     }
 
     /// Switches area, returning to the page last seen there.
