@@ -14,18 +14,11 @@ struct RootView: View {
     @AppStorage("sidebarFoldedForDiff") private var sidebarFolded = false
 
     var body: some View {
-        ZStack {
-            if store.showsSplash {
-                SplashView()
-                    .transition(.opacity)
-            } else if store.isStarting {
-                Theme.canvas
-            } else {
-                content
-                    .transition(.opacity)
-            }
+        if store.isStarting {
+            Theme.canvas
+        } else {
+            content
         }
-        .animation(.easeInOut(duration: 0.25), value: store.showsSplash)
     }
 
     @ViewBuilder

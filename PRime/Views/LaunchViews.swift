@@ -3,26 +3,6 @@ import SwiftUI
 private let newTokenURL = URL(string: "https://github.com/settings/tokens/new?scopes=repo,read:org,project&description=PRime")!
 private let tokenScopes = ["repo", "read:org", "project"]
 
-/// Shown while PRime looks for a saved token.
-struct SplashView: View {
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(.appMark)
-                .resizable()
-                .frame(width: 128, height: 128)
-                .shadow(color: .black.opacity(0.2), radius: 18, y: 9)
-                .accessibilityHidden(true)
-            Text("PRime").font(.system(size: 30, weight: .bold))
-            ProgressView()
-                .controlSize(.small)
-                .padding(.top, 6)
-                .accessibilityLabel("Starting")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
-    }
-}
-
 /// The sign-in screen: what PRime is on the left, the two steps to connect on the right.
 struct ConnectView: View {
     let store: AppStore
@@ -78,9 +58,6 @@ struct ConnectView: View {
     private var steps: some View {
         VStack(alignment: .leading, spacing: 22) {
             Text("Connect to GitHub").font(.system(size: 20, weight: .bold))
-            if let reason = store.keychainError {
-                keychainNotice(reason)
-            }
             if !DeviceSignIn.appClientID.isEmpty {
                 BrowserSignInView(store: store)
                 Text("Or connect with a token")
@@ -101,7 +78,7 @@ struct ConnectView: View {
             step(2, "Paste it here") {
                 TokenForm(store: store, focusOnAppear: true)
             }
-            Label("The token is stored only in your macOS Keychain.", systemImage: "lock.fill")
+            Label("GitHub sign-in lasts until you quit PRime.", systemImage: "lock.fill")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -123,22 +100,6 @@ struct ConnectView: View {
         }
     }
 
-    private func keychainNotice(_ reason: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "key.slash.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("PRime couldn't read your saved token. \(reason) "
-                     + "If macOS asks for access to the Keychain, choose Always Allow.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Try Again", systemImage: "arrow.clockwise") { Task { await store.restoreSession() } }
-                    .buttonStyle(ActionStyle(color: Color(hex: "C2620A")))
-            }
-        }
-        .font(.callout)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.1), in: .rect(cornerRadius: 10))
-    }
 }
 
 /// The token field and its Connect button, used when signing in and in Settings.
@@ -172,7 +133,7 @@ struct TokenForm: View {
             .buttonStyle(ActionStyle(prominent: true))
             .disabled(token.isEmpty || store.isConnecting)
             if showsHelp {
-                Text("Use a classic token with the **repo**, **read:org** and **project** scopes. It is stored only in your macOS Keychain.")
+                Text("Use a classic token with the **repo**, **read:org** and **project** scopes. You’ll need to sign in again after quitting PRime.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

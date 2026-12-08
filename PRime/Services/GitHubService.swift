@@ -62,11 +62,10 @@ actor GitHubService {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
-    private var credential = Credential("")
+    private(set) var credential = Credential("")
     private let signIn: DeviceSignIn
     /// The renewal under way, and the token number it is for. A refresh token works only once.
     private var renewal: (number: Int, task: Task<Void, any Error>)?
-    private var onRenew: (@Sendable (Credential) async -> Void)?
     /// Goes up with each new token, so that late answers to an old one don't count.
     private(set) var tokenNumber = 0
     var rateTracker = RateLimitTracker()
@@ -75,7 +74,7 @@ actor GitHubService {
     /// Each change in where the rate limits stand. For one reader.
     nonisolated let rateUpdates: AsyncStream<RateStatus>
 
-    init(configuration config: URLSessionConfiguration = .default) {
+    init(configuration config: URLSessionConfiguration = .ephemeral) {
         (rateUpdates, rateContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
@@ -94,11 +93,6 @@ actor GitHubService {
         tokenNumber += 1
         rateTracker = RateLimitTracker()
         publishRateStatus()
-    }
-
-    /// Called with each renewed credential, which has to be saved: the one before it no longer works.
-    func whenRenewed(_ handler: @escaping @Sendable (Credential) async -> Void) {
-        onRenew = handler
     }
 
     // MARK: - Renewal
@@ -136,7 +130,6 @@ actor GitHubService {
                 let renewed = try await signIn.renew(refreshToken, session: credential.session)
                 guard number == tokenNumber else { return }
                 credential = renewed
-                await onRenew?(renewed)
             } catch GitHubError.unauthorized where number == tokenNumber {
                 credential.refreshToken = nil
                 throw GitHubError.unauthorized

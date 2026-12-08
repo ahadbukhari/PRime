@@ -140,6 +140,34 @@ struct ReviewBadge: View {
 
 
 /// Says that something isn't shown, with a way to load it and, where that helps, to see it on GitHub.
+/// Keeps the action identifiable while its request is in flight.
+struct LoadingLabel: View {
+    let title: String
+    let workingTitle: String
+    let isWorking: Bool
+    var systemImage: String? = nil
+
+    init(_ title: String, working: String, isWorking: Bool, systemImage: String? = nil) {
+        self.title = title
+        self.workingTitle = working
+        self.isWorking = isWorking
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isWorking {
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+            } else if let systemImage {
+                Image(systemName: systemImage)
+            }
+            Text(isWorking ? workingTitle : title)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isWorking ? workingTitle : title)
+    }
+}
+
 struct MoreNotice: View {
     let message: String
     var action: String?
@@ -152,11 +180,11 @@ struct MoreNotice: View {
             Image(systemName: "info.circle")
             Text(message).fixedSize(horizontal: false, vertical: true)
             if let action {
-                if isLoading {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(action, action: load).buttonStyle(.link)
+                Button(action: load) {
+                    LoadingLabel(action, working: "Loading…", isWorking: isLoading)
                 }
+                .buttonStyle(.link)
+                .disabled(isLoading)
             }
             if let url { Link("Open on GitHub", destination: url) }
         }
