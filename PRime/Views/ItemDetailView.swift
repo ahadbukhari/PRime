@@ -16,7 +16,9 @@ struct ItemDetailView: View {
     @State private var depth = DetailDepth()
     /// Identifies the latest load, so a slower earlier one cannot overwrite it.
     @State private var loadRequest = 0
-    @State private var isActing = false
+    private enum Operation { case changeState, comment, update }
+    @State private var operation: Operation?
+    private var isActing: Bool { operation != nil }
     @State private var message: String?
     @State private var failed = false
     @State private var pendingMerge: PendingMerge?
@@ -61,14 +63,21 @@ struct ItemDetailView: View {
                 Avatar(url: item.authorAvatar, login: item.repo.isEmpty ? item.author : item.repo, size: 20)
                 Text(item.reference).lineLimit(1)
             } actions: {
-                if isActing || (showingCachedDetail && isLoading) { ProgressView().controlSize(.small) }
+                if operation == .update || (showingCachedDetail && isLoading) {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(isLoading ? "Loading details" : "Updating item")
+                }
                 if item.kind != .draft && item.state != .merged {
-                    Button(isOpen ? "Close" : "Reopen", systemImage: isOpen ? "xmark.circle" : "arrow.uturn.backward.circle") {
+                    Button {
                         if isOpen {
                             confirmClose = true
                         } else {
-                            perform("Reopened #\(item.number).") { [item] in try await store.service.setState(item, open: true) }
+                            perform("Reopened #\(item.number).", kind: .changeState) { [item] in try await store.service.setState(item, open: true) }
                         }
+                    } label: {
+                        LoadingLabel(isOpen ? "Close" : "Reopen", working: "Updating Status…",
+                                     isWorking: operation == .changeState,
+                                     systemImage: isOpen ? "xmark.circle" : "arrow.uturn.backward.circle")
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
@@ -162,7 +171,7 @@ struct ItemDetailView: View {
         .confirmationDialog("Close #\(item.number)\(item.kind == .pullRequest ? " without merging" : "")?",
                             isPresented: $confirmClose) {
             Button("Close", role: .destructive) {
-                perform("Closed #\(item.number).") { [item] in try await store.service.setState(item, open: false) }
+                perform("Closed #\(item.number).", kind: .changeState) { [item] in try await store.service.setState(item, open: false) }
             }
         }
         .task { await openDetail() }
@@ -531,11 +540,13 @@ struct ItemDetailView: View {
                     .fixedSize()
                     .disabled(preview)
                     Spacer()
-                    Button("Comment") {
+                    Button {
                         let text = trimmedComment
-                        perform("Comment posted.", clearsComment: true) { [item] in
+                        perform("Comment posted.", kind: .comment, clearsComment: true) { [item] in
                             try await store.service.postComment(item, body: text)
                         }
+                    } label: {
+                        LoadingLabel("Comment", working: "Posting Comment…", isWorking: operation == .comment)
                     }
                     .buttonStyle(ActionStyle(prominent: true))
                     .keyboardShortcut(.return, modifiers: .command)
@@ -648,12 +659,14 @@ struct ItemDetailView: View {
         perform(success, reloadsOnFailure: true, then: then, action)
     }
 
-    private func perform(_ success: String, clearsComment: Bool = false, reloadsOnFailure: Bool = false,
+    private func perform(_ success: String, kind: Operation = .update,
+                         clearsComment: Bool = false, reloadsOnFailure: Bool = false,
                          then: (() -> Void)? = nil, _ action: @escaping () async throws -> Void) {
         guard !isActing, !showingCachedDetail else { return }
-        isActing = true
+        operation = kind
         message = nil
         Task {
+            defer { operation = nil }
             do {
                 try await action()
                 if clearsComment {
@@ -673,7 +686,6 @@ struct ItemDetailView: View {
                     await store.refresh(everything: false)
                 }
             }
-            isActing = false
         }
     }
 

@@ -105,8 +105,10 @@ struct NotificationListColumn: View {
                     ForEach(visible) { row($0) }
                 }
                 if !unreadOnly && store.canLoadOlderNotifications {
-                    Button(store.inbox.isLoadingMore ? "Loading…" : "Load Older") {
+                    Button {
                         Task { await store.loadOlderNotifications() }
+                    } label: {
+                        LoadingLabel("Load Older", working: "Loading Older Notifications…", isWorking: store.inbox.isLoadingMore)
                     }
                     .buttonStyle(ActionStyle())
                     .disabled(store.inbox.isLoadingMore)
@@ -203,7 +205,8 @@ struct NotificationDetailView: View {
     let store: AppStore
     @State private var item: WorkItem?
     @State private var error: String?
-    @State private var isActing = false
+    private enum Action { case read, done }
+    @State private var actionInProgress: Action?
 
     /// The latest copy, so the read state shown here follows the list.
     private var current: InboxNotification {
@@ -233,11 +236,16 @@ struct NotificationDetailView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if isActing { ProgressView().controlSize(.small) }
-                Button("Mark Read", systemImage: "envelope.open") { act { await store.markRead(current) } }
-                    .disabled(store.isDemo || isActing || !current.unread)
-                Button("Done", systemImage: "checkmark") { act { await store.markDone(current) } }
-                    .disabled(store.isDemo || isActing)
+                Button { act(.read) { await store.markRead(current) } } label: {
+                    LoadingLabel("Mark Read", working: "Marking Read…",
+                                 isWorking: actionInProgress == .read, systemImage: "envelope.open")
+                }
+                .disabled(store.isDemo || actionInProgress != nil || !current.unread)
+                Button { act(.done) { await store.markDone(current) } } label: {
+                    LoadingLabel("Done", working: "Marking Done…",
+                                 isWorking: actionInProgress == .done, systemImage: "checkmark")
+                }
+                .disabled(store.isDemo || actionInProgress != nil)
             }
             .buttonStyle(ActionStyle())
             .help(store.isDemo ? "Actions are turned off while showing demo data." : "")
@@ -286,11 +294,12 @@ struct NotificationDetailView: View {
         }
     }
 
-    private func act(_ action: @escaping () async -> Void) {
-        isActing = true
+    private func act(_ kind: Action, operation: @escaping () async -> Void) {
+        guard actionInProgress == nil else { return }
+        actionInProgress = kind
         Task {
-            await action()
-            isActing = false
+            defer { actionInProgress = nil }
+            await operation()
         }
     }
 }

@@ -131,9 +131,7 @@ final class AppStore {
     /// True until it is known whether there is a saved token, so the sign-in screen never flashes by.
     private(set) var isStarting = true
     /// Set only when finding that out takes long enough to need a screen of its own.
-    private(set) var showsSplash = false
     /// Why a saved token couldn't be read, if it couldn't.
-    private(set) var keychainError: String?
     private(set) var isLoading = false
     private(set) var isConnecting = false
     private(set) var lastUpdated: Date?
@@ -187,72 +185,17 @@ final class AppStore {
 
     func start() async {
         #if DEBUG
-        // Unit tests run inside the app, which must then leave the Keychain and GitHub alone.
         if ProcessInfo.processInfo.isRunningTests { return }
         #endif
         guard !started else { return }
         started = true
-        await restoreSession()
-    }
-
-    /// Looks for the saved token. Usually that is quick and the window goes straight to its content;
-    /// when it isn't, the splash screen shows meanwhile.
-    func restoreSession() async {
-        isStarting = true
-        let splash = Task { () -> ContinuousClock.Instant? in
-            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return nil }
-            showsSplash = true
-            return .now
-        }
-        await signInWithSavedToken()
-        splash.cancel()
-        // Once up, long enough to read as a screen rather than a flicker.
-        if let shownAt = await splash.value {
-            try? await Task.sleep(until: shownAt + .milliseconds(300), clock: .continuous)
-        }
-        showsSplash = false
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--demo") { loadDemo() }
+        #endif
         isStarting = false
     }
 
-    private func signInWithSavedToken() async {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--demo") {
-            loadDemo()
-            return
-        }
-        // Shows the sign-in screen without touching the Keychain.
-        if arguments.contains("--connect") { return }
-        #endif
-        // Off the main thread: macOS may stop to ask permission, and the window must keep drawing.
-        let lookup = await Task.detached { KeychainHelper.loadToken() }.value
-        guard !isSignedIn else { return }
-        switch lookup {
-        case .found(let stored):
-            let credential = Credential(stored: stored)
-            let session = generation
-            let owner = SnapshotCache.owner(of: credential.cacheKey)
-            let snapshot = await cache.load(owner: owner)
-            // Connecting from Settings meanwhile takes precedence.
-            guard session == generation, !isSignedIn else { return }
-            await saveRenewals()
-            await service.setCredential(credential)
-            guard session == generation, !isSignedIn else { return }
-            keychainError = nil
-            cacheOwner = owner
-            if let snapshot { restore(snapshot) }
-            isSignedIn = true
-            NotificationManager.requestPermission()
-            startPolling()
-        case .missing:
-            keychainError = nil
-            cache.clear()
-        case .failed(let reason):
-            keychainError = reason
-        }
-    }
-
-    /// Validates the token against GitHub before storing it. Returns an error message on failure.
+    /// Validates the token against GitHub before using it for this app session.
     func connect(token: String) async -> String? {
         // Tokens have no fixed length (GitHub App installation tokens run to hundreds of characters),
         // and a long one copied from a terminal can arrive wrapped over several lines.
@@ -263,20 +206,26 @@ final class AppStore {
 
     /// The same for what browser sign-in gave.
     func connect(_ credential: Credential) async -> String? {
+        guard !isConnecting else { return "A sign-in is already in progress." }
         isConnecting = true
+        let session = generation
         defer { isConnecting = false }
         let candidate = GitHubService()
         await candidate.setCredential(credential)
         do {
             let user = try await candidate.viewer()
+            let validated = await candidate.credential
+            guard session == generation else { return "Sign-in was cancelled." }
             reset()
-            cache.clear()
-            guard KeychainHelper.saveToken(credential.stored) else { return "Could not save the token to your Keychain." }
-            await saveRenewals()
-            await service.setCredential(credential)
+            let connectedSession = generation
+            let owner = SnapshotCache.owner(of: validated.cacheKey)
+            let snapshot = await cache.load(owner: owner)
+            guard connectedSession == generation else { return "Sign-in was cancelled." }
+            await service.setCredential(validated)
+            guard connectedSession == generation else { return "Sign-in was cancelled." }
+            cacheOwner = owner
+            if let snapshot { restore(snapshot) }
             viewer = user
-            keychainError = nil
-            cacheOwner = SnapshotCache.owner(of: credential.cacheKey)
             isSignedIn = true
             NotificationManager.requestPermission()
             startPolling()
@@ -286,20 +235,7 @@ final class AppStore {
         }
     }
 
-    private func saveRenewals() async {
-        await service.whenRenewed { [weak self] credential in await self?.keep(credential) }
-    }
-
-    /// On the main actor, like signing out, so a late renewal cannot bring a signed-out token back.
-    private func keep(_ credential: Credential) {
-        guard isSignedIn, cacheOwner == SnapshotCache.owner(of: credential.cacheKey) else { return }
-        if !KeychainHelper.saveToken(credential.stored) {
-            errorMessage = "Could not save the renewed sign-in to your Keychain."
-        }
-    }
-
     func signOut() {
-        KeychainHelper.deleteToken()
         forgetReviewDrafts()
         reset()
         cache.clear()

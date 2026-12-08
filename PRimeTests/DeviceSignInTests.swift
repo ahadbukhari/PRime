@@ -15,12 +15,6 @@ private func pairJSON(_ access: String, _ refresh: String) -> String {
     #"{"access_token":"\#(access)","refresh_token":"\#(refresh)","expires_in":28800}"#
 }
 
-private nonisolated final class Renewals: Sendable {
-    private let list = Mutex<[Credential]>([])
-    var all: [Credential] { list.withLock { $0 } }
-    func add(_ credential: Credential) { list.withLock { $0.append(credential) } }
-}
-
 struct DeviceSignInTests {
     private let pauses = Pauses()
 
@@ -79,15 +73,11 @@ struct DeviceSignInTests {
         #expect(credential.accessToken == "first")
         #expect(credential.refreshToken == "again")
         #expect(!credential.isDue)
-        #expect(Credential(stored: credential.stored) == credential)
-        #expect(Credential(stored: "plain") == Credential("plain"))
     }
 
     @Test func renewsAnExpiredTokenOnceForRequestsMadeTogether() async throws {
         let stub = GitHubStub([.json(pairJSON("second", "later")), .json("{}"), .json("{}")])
         let service = await expired(stub)
-        let saved = Renewals()
-        await service.whenRenewed { saved.add($0) }
         async let one = service.rest("/one")
         async let two = service.rest("/two")
         _ = try await (one, two)
@@ -96,8 +86,9 @@ struct DeviceSignInTests {
         #expect(stub.requests.first?.json as? [String: String]
             == ["client_id": DeviceSignIn.appClientID, "grant_type": "refresh_token", "refresh_token": "again"])
         #expect(stub.requests.dropFirst().allSatisfy { $0.header("Authorization") == "Bearer second" })
-        #expect(saved.all.map(\.refreshToken) == ["later"])
-        #expect(saved.all.first?.session == "mine")
+        let credential = await service.credential
+        #expect(credential.refreshToken == "later")
+        #expect(credential.session == "mine")
     }
 
     @Test func renewsAndRetriesWhenGitHubRefusesTheToken() async throws {

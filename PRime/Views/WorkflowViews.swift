@@ -132,7 +132,8 @@ struct RunDetailView: View {
     @State private var artifacts: [WorkflowArtifact] = []
     @State private var hasReadArtifacts = false
     @State private var isLoading = true
-    @State private var isActing = false
+    private enum Operation { case cancelRun, rerunAll, rerunFailed, rerunJob }
+    @State private var operation: Operation?
     @State private var message: String?
     @State private var failed = false
     @State private var logJob: WorkflowJob?
@@ -144,7 +145,7 @@ struct RunDetailView: View {
         _run = State(initialValue: run)
     }
 
-    private var canAct: Bool { !isActing && !store.isDemo }
+    private var canAct: Bool { operation == nil && !store.isDemo }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -152,7 +153,9 @@ struct RunDetailView: View {
                 IconTile(letter: String(run.repo.drop { $0 != "/" }.dropFirst()), color: .forRepo(run.repo), size: 20)
                 Text(run.repo).lineLimit(1)
             } actions: {
-                if isActing { ProgressView().controlSize(.small) }
+                if operation == .rerunJob {
+                    ProgressView().controlSize(.small).accessibilityLabel("Requesting job re-run")
+                }
             }
             if let message {
                 HStack {
@@ -224,18 +227,27 @@ struct RunDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 if run.state.isActive {
-                    Button("Cancel Run", systemImage: "stop.fill") {
-                        perform("Cancellation requested.") { [run] in try await store.service.cancel(run) }
+                    Button {
+                        perform("Cancellation requested.", kind: .cancelRun) { [run] in try await store.service.cancel(run) }
+                    } label: {
+                        LoadingLabel("Cancel Run", working: "Canceling Run…",
+                                     isWorking: operation == .cancelRun, systemImage: "stop.fill")
                     }
                     .buttonStyle(ActionStyle(color: .red, prominent: true))
                 } else {
-                    Button("Re-run All Jobs", systemImage: "arrow.clockwise") {
-                        perform("Re-run requested.") { [run] in try await store.service.rerun(run, failedOnly: false) }
+                    Button {
+                        perform("Re-run requested.", kind: .rerunAll) { [run] in try await store.service.rerun(run, failedOnly: false) }
+                    } label: {
+                        LoadingLabel("Re-run All Jobs", working: "Requesting Re-run…",
+                                     isWorking: operation == .rerunAll, systemImage: "arrow.clockwise")
                     }
                     .buttonStyle(ActionStyle(prominent: true))
                     if run.state == .failure || run.state == .cancelled {
-                        Button("Re-run Failed Jobs", systemImage: "arrow.counterclockwise") {
-                            perform("Re-run of failed jobs requested.") { [run] in try await store.service.rerun(run, failedOnly: true) }
+                        Button {
+                            perform("Re-run of failed jobs requested.", kind: .rerunFailed) { [run] in try await store.service.rerun(run, failedOnly: true) }
+                        } label: {
+                            LoadingLabel("Re-run Failed Jobs", working: "Requesting Re-run…",
+                                         isWorking: operation == .rerunFailed, systemImage: "arrow.counterclockwise")
                         }
                         .buttonStyle(ActionStyle(color: .red))
                     }
@@ -332,11 +344,12 @@ struct RunDetailView: View {
         }
     }
 
-    private func perform(_ success: String, _ action: @escaping () async throws -> Void) {
-        guard !isActing else { return }
-        isActing = true
+    private func perform(_ success: String, kind: Operation = .rerunJob, _ action: @escaping () async throws -> Void) {
+        guard canAct else { return }
+        operation = kind
         message = nil
         Task {
+            defer { operation = nil }
             do {
                 try await action()
                 show(success, failed: false)
@@ -346,7 +359,6 @@ struct RunDetailView: View {
             } catch {
                 show(error.localizedDescription, failed: true)
             }
-            isActing = false
         }
     }
 

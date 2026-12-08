@@ -311,6 +311,11 @@ private struct FileSection: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            if model.sending.contains(file.filename) {
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Saving viewed status")
+                    .help("Saving viewed status…")
+            }
             Toggle("Viewed", isOn: Binding { viewed == .viewed } set: { _ in
                 let wasOpen = model.isExpanded(file)
                 model.toggleViewed(file, item: item, store: review.store, failed: failed)

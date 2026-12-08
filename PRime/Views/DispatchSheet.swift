@@ -60,12 +60,13 @@ struct DispatchSheet: View {
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
                 if let progress {
-                    ProgressView().controlSize(.small)
                     Text(progress).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Run Workflow", systemImage: "play.fill") { send() }
+                Button(action: send) {
+                    LoadingLabel("Run Workflow", working: "Starting Workflow…", isWorking: isSending, systemImage: "play.fill")
+                }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(workflow == nil || !canStart || isReadingInputs || branch.isEmpty || missing
@@ -157,7 +158,7 @@ struct DispatchSheet: View {
     }
 
     private func send() {
-        guard let workflow else { return }
+        guard !isSending, let workflow else { return }
         let sent = values.filter { !$0.value.isEmpty }
         let start = Date.now
         isSending = true

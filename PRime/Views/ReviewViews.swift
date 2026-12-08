@@ -120,14 +120,15 @@ struct ReviewSheet: View {
             }
             if let error { note(error, color: .red) }
             HStack(spacing: 10) {
-                Button("Submit Review") { send() }
+                Button(action: send) {
+                    LoadingLabel("Submit Review", working: "Submitting Review…", isWorking: isSending)
+                }
                     .buttonStyle(ActionStyle(color: Color(hex: "1F8F45"), prominent: true))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(problem != nil || isSending)
                 Button("Cancel") { dismiss() }
                     .buttonStyle(ActionStyle(color: .primary))
                     .keyboardShortcut(.cancelAction)
-                if isSending { ProgressView().controlSize(.small) }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(.secondary)
                 }
@@ -149,6 +150,7 @@ struct ReviewSheet: View {
     }
 
     private func send() {
+        guard !isSending, problem == nil else { return }
         isSending = true
         error = nil
         let (verdict, body, comments) = (verdict, summary, comments)

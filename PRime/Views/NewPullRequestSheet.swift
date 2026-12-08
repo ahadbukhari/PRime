@@ -88,11 +88,13 @@ struct NewPullRequestSheet: View {
             }
             HStack {
                 if store.isDemo { Text("Disabled with demo data").font(.caption).foregroundStyle(.secondary) }
-                if isSending { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(draft ? "Create Draft" : "Create Pull Request", action: create)
+                Button(action: create) {
+                    LoadingLabel(draft ? "Create Draft" : "Create Pull Request",
+                                 working: draft ? "Creating Draft…" : "Creating Pull Request…", isWorking: isSending)
+                }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canCreate)
@@ -182,7 +184,7 @@ struct NewPullRequestSheet: View {
     }
 
     private func create() {
-        guard let repo else { return }
+        guard canCreate, let repo else { return }
         let request = NewPullRequest(title: trimmedTitle, head: head, base: base, body: text, draft: draft)
         isSending = true
         error = nil

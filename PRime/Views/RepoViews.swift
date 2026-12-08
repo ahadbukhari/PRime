@@ -541,19 +541,22 @@ struct NewIssueSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Create Issue") {
-                    guard let repo else { return }
+                Button {
+                    guard let repo, !isSending else { return }
                     isSending = true
+                    error = nil
                     Task {
+                        defer { isSending = false }
                         do {
                             try await store.service.createIssue(in: repo, title: title, body: text)
                             dismiss()
                             await store.refresh()
                         } catch {
                             self.error = error.localizedDescription
-                            isSending = false
                         }
                     }
+                } label: {
+                    LoadingLabel("Create Issue", working: "Creating Issue…", isWorking: isSending)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(repo == nil || title.trimmingCharacters(in: .whitespaces).isEmpty || isSending || store.isDemo)

@@ -60,6 +60,7 @@ struct ProjectBoardView: View {
     let store: AppStore
 
     @State private var board: ProjectBoard?
+    @State private var movingCards: Set<String> = []
     @State private var info: ProjectInfo?
     @State private var infoError: String?
     @State private var error: String?
@@ -161,7 +162,9 @@ struct ProjectBoardView: View {
             ScrollView {
                 LazyVStack(spacing: 9) {
                     ForEach(cards) { card in
-                        Button { store.open(.item(card.item)) } label: { BoardCard(item: card.item) }
+                        Button { store.open(.item(card.item)) } label: {
+                            BoardCard(item: card.item, isMoving: movingCards.contains(card.id))
+                        }
                             .buttonStyle(.plain)
                             .draggable(card.id)
                             .contextMenu {
@@ -193,7 +196,7 @@ struct ProjectBoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(color.opacity(0.22)))
         .contentShape(.rect)
         .dropDestination(for: String.self) { ids, _ in
-            guard let id = ids.first, board.cards.contains(where: { $0.id == id }) else { return false }
+            guard let id = ids.first, !movingCards.contains(id), board.cards.contains(where: { $0.id == id }) else { return false }
             move(id, to: option?.id)
             return true
         }
@@ -225,7 +228,9 @@ struct ProjectBoardView: View {
         let previous = current.cards[index].statusOptionID
         board?.cards[index].statusOptionID = optionID
         guard !store.isDemo else { return }
+        movingCards.insert(cardID)
         Task {
+            defer { movingCards.remove(cardID) }
             do {
                 try await store.service.moveCard(cardID, in: current, to: optionID)
                 error = nil
@@ -241,6 +246,7 @@ struct ProjectBoardView: View {
 
 private struct BoardCard: View {
     let item: WorkItem
+    let isMoving: Bool
     @State private var hovering = false
 
     private var accent: Color { item.repo.isEmpty ? .gray : .forRepo(item.repo) }
@@ -256,7 +262,13 @@ private struct BoardCard: View {
                     .truncationMode(.middle)
                     .padding(.leading, 3)
                 Spacer(minLength: 4)
-                CIIndicator(status: item.ciStatus).font(.system(size: 13))
+                if isMoving {
+                    ProgressView().controlSize(.mini)
+                        .accessibilityLabel("Moving card")
+                        .help("Moving card…")
+                } else {
+                    CIIndicator(status: item.ciStatus).font(.system(size: 13))
+                }
             }
             Text(item.title)
                 .font(.system(size: 13, weight: .semibold))
