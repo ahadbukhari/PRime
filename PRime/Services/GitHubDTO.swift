@@ -230,12 +230,22 @@ nonisolated enum Query {
     }
     """
 
+    private static let openRepoPullRequestFields = """
+    pullRequests(first: 50, after: $prs, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      totalCount pageInfo { hasNextPage endCursor } nodes { \(pullRequestFields) }
+    }
+    """
+
+    static let repoOpenPullRequests = """
+    query($owner: String!, $name: String!, $prs: String) {
+      repository(owner: $owner, name: $name) { \(openRepoPullRequestFields) }
+    }
+    """
+
     static let repoItems = """
     query($owner: String!, $name: String!, $prs: String, $issues: String) {
       repository(owner: $owner, name: $name) {
-        pullRequests(first: 50, after: $prs, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
-          totalCount pageInfo { hasNextPage endCursor } nodes { \(pullRequestFields) }
-        }
+        \(openRepoPullRequestFields)
         issues(first: 50, after: $issues, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
           totalCount pageInfo { hasNextPage endCursor } nodes { \(issueFields) }
         }

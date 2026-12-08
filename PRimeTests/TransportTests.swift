@@ -232,3 +232,36 @@ struct GitHubSearchTests {
         #expect(stub.requests.first?.variables == ["typed": "crash is:pr"])
     }
 }
+
+struct RepositoryOpenPullRequestTests {
+    @Test func readsTheRepositoryConnectionInsteadOfTheSearchIndex() async throws {
+        let stub = GitHubStub([.json("""
+        {"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],
+        "pageInfo":{"hasNextPage":false,"endCursor":null}}}}}
+        """)])
+        let page = try await stub.service().repoOpenPullRequests("octocat/pulse", pages: 1)
+        #expect(page.total == 0)
+        #expect(page.items.isEmpty)
+        #expect(!page.hasMore)
+        let request = try #require(stub.requests.first)
+        #expect(request.query.contains("states: OPEN"))
+        #expect(!request.query.contains("search("))
+        #expect(request.variables == ["owner": "octocat", "name": "pulse"])
+    }
+
+    @MainActor
+    @Test func confirmedZeroOverridesTheRepositoryBadge() {
+        let base = makeRepo()
+        let repo = Repo(id: base.id, fullName: base.fullName, description: base.description,
+                        url: base.url, isPrivate: false, isFork: false, isArchived: false,
+                        stars: 0, forks: 0, openPRs: 1, openIssues: 0, language: nil,
+                        languageColor: nil, defaultBranch: base.defaultBranch, pushedAt: nil)
+        let store = AppStore()
+        #expect(store.openPullRequestCount(in: repo) == 1)
+
+        let key = HistoryKey(scope: .repo(repo.fullName), state: .open)
+        store.history[key] = PRHistory(isLoaded: true, openTotal: 0)
+
+        #expect(store.openPullRequestCount(in: repo) == 0)
+    }
+}
