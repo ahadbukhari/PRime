@@ -198,6 +198,29 @@ actor GitHubService {
         return result
     }
 
+    func repoOpenPullRequests(_ fullName: String, pages: Int) async throws -> ItemPages {
+        nonisolated struct Response: Decodable {
+            nonisolated struct Repository: Decodable { let pullRequests: Nodes<ItemDTO> }
+            let repository: Repository
+        }
+        let name = fullName.split(separator: "/", omittingEmptySubsequences: false)
+        guard name.count == 2, name.allSatisfy({ !$0.isEmpty }) else {
+            throw GitHubError.api("Invalid repository name.")
+        }
+        var variables = ["owner": String(name[0]), "name": String(name[1])]
+        var result = ItemPages()
+        for _ in 0..<pages {
+            let page = try await graphQL(Query.repoOpenPullRequests, variables, as: Response.self).repository.pullRequests
+            result.append(page.items.compactMap(\.model))
+            result.total = page.totalCount ?? result.items.count
+            let cursor = page.pageInfo.flatMap { $0.hasNextPage ? $0.endCursor : nil }
+            result.hasMore = cursor != nil
+            guard let cursor else { break }
+            variables["prs"] = cursor
+        }
+        return result
+    }
+
     /// A repository's open pull requests and issues, as many pages of 50 of each as asked for.
     func repoItems(_ repo: Repo, prPages: Int = 1, issuePages: Int = 1) async throws -> (prs: ItemPages, issues: ItemPages) {
         nonisolated struct Response: Decodable {

@@ -69,6 +69,7 @@ struct PRHistory {
     var isLoaded = false
     var isLoading = false
     var hasMore = false
+    var openTotal: Int?
     /// Search pages requested; grows with "Load older".
     var pages = 1
     /// Identifies the latest fetch, so a slower earlier one cannot overwrite it.
@@ -77,6 +78,10 @@ struct PRHistory {
 
 extension AppStore {
     private static let historyPageLimit = 10
+
+    func openPullRequestCount(in repo: Repo) -> Int {
+        history[HistoryKey(scope: .repo(repo.fullName), state: .open)]?.openTotal ?? repo.openPRs
+    }
 
     func canLoadOlder(_ key: HistoryKey) -> Bool {
         history[key].map { $0.hasMore && $0.pages < Self.historyPageLimit } ?? false
@@ -98,7 +103,10 @@ extension AppStore {
         if case .filter = key.scope, key.state == .open { return }
         #if DEBUG
         if isDemo {
-            history[key] = PRHistory(items: DemoData.history(key), isLoaded: true)
+            let items = DemoData.history(key)
+            var entry = PRHistory(items: items, isLoaded: true)
+            if case .repo = key.scope, key.state == .open, key.filters.isEmpty { entry.openTotal = items.count }
+            history[key] = entry
             return
         }
         #endif
@@ -112,6 +120,17 @@ extension AppStore {
         var isCurrent: Bool { session == generation && history[key]?.request == request }
         defer { if isCurrent { history[key]?.isLoading = false } }
         do {
+            if case .repo(let name) = key.scope, key.state == .open, key.filters.isEmpty {
+                let page = try await service.repoOpenPullRequests(name, pages: entry.pages)
+                try Task.checkCancellation()
+                guard isCurrent else { return }
+                history[key]?.items = page.items
+                history[key]?.hasMore = page.hasMore
+                history[key]?.openTotal = page.total
+                history[key]?.isLoaded = true
+                history[key]?.error = nil
+                return
+            }
             var byID: [String: WorkItem] = [:]
             var hasMore = false
             for query in key.queries(login: login) {
