@@ -34,16 +34,17 @@ jobs:
         with:
           fetch-depth: 0 # without a build number in the tag, it is the commit count
           persist-credentials: false
-      # Without the certificate secret the app is signed to run locally, as before.
       - name: Import the Developer ID certificate
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
-          if [ -z "$CERTIFICATE" ]; then
-            echo "::notice::No MACOS_CERTIFICATE secret, so this build is not signed with a Developer ID."
-            exit 0
+          if [[ -z "$CERTIFICATE" || -z "$NOTARY_KEY_TEXT" || -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
+            echo "::error::Public installers require a Developer ID certificate and notarization credentials. See Signing releases in README.md."
+            exit 1
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(uuidgen)
@@ -61,15 +62,19 @@ jobs:
             exit 1
           fi
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-          if [ -n "$NOTARY_KEY_TEXT" ]; then
-            (umask 077; printf '%s\n' "$NOTARY_KEY_TEXT" > "$RUNNER_TEMP/notary.p8")
-            echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
-          fi
+          (umask 077; printf '%s\n' "$NOTARY_KEY_TEXT" > "$RUNNER_TEMP/notary.p8")
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
       - name: Build the disk image
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/build-dmg.sh
+      - name: Verify the public installer
+        run: |
+          for image in dist/*.dmg; do
+            codesign --verify --strict "$image"
+            xcrun stapler validate "$image"
+          done
       - name: Remove the signing keys
         if: always()
         run: |

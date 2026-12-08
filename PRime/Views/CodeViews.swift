@@ -321,6 +321,7 @@ private struct CodeFileView: View {
     let store: AppStore
 
     @State private var refreshedContent: CodeFileContent?
+    @State private var isRefreshing = false
     private var content: CodeFileContent? { refreshedContent ?? store.code.files[location] }
     @State private var error: String?
     @State private var showsSource = false
@@ -339,6 +340,8 @@ private struct CodeFileView: View {
             }
         }
         .task {
+            isRefreshing = true
+            defer { isRefreshing = false }
             do {
                 refreshedContent = try await store.loadFileContent(location)
                 error = nil
@@ -359,6 +362,11 @@ private struct CodeFileView: View {
                     }
                     .segmentedStyle()
                     .controlSize(.regular)
+                }
+                if isRefreshing {
+                    ProgressView().controlSize(.mini)
+                        .accessibilityLabel("Checking for file changes")
+                        .help("Checking for file changes…")
                 }
                 Text(summary(content))
                     .font(.system(size: 12))

@@ -2,7 +2,7 @@ import Foundation
 
 /// What PRime signs its requests with. A pasted token is only the access token. Browser sign-in may also
 /// give a token that runs out after some hours, with a second one that renews it.
-nonisolated struct Credential: Codable, Sendable, Equatable {
+nonisolated struct Credential: Sendable, Equatable {
     var accessToken: String
     var refreshToken: String?
     var expires: Date?
@@ -25,17 +25,6 @@ nonisolated struct Credential: Codable, Sendable, Equatable {
     /// What the snapshot on disk belongs to.
     var cacheKey: String { session ?? accessToken }
 
-    /// As kept in the Keychain: a token on its own stays plain text, as earlier versions wrote it.
-    var stored: String {
-        guard refreshToken != nil, let data = try? JSONEncoder().encode(self) else { return accessToken }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    init(stored: String) {
-        // No GitHub token starts with a brace.
-        self = stored.hasPrefix("{") ? (try? JSONDecoder().decode(Self.self, from: Data(stored.utf8))) ?? Self(stored)
-            : Self(stored)
-    }
 }
 
 /// Signing in through the browser with GitHub's device flow: PRime shows a short code, the user types it on

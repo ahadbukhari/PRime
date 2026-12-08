@@ -31,7 +31,7 @@ A lightweight, native macOS app for your GitHub work: repositories, pull request
 - **Workflows (GitHub Actions)**: runs across your 20 most recently pushed repositories, jobs, steps and logs; download a run's artifacts (the first 100) to your Downloads folder; re-run, cancel and manually dispatch
 - **Projects**: kanban boards with drag and drop between statuses, and an overview with the project README, progress by status, contributors and repositories
 - Menu bar item and notifications for new pull requests; click a notification to open its pull request or issue, even with the window closed (when signed out, it opens on GitHub)
-- Opens with what you last saw: lists, repositories, projects, runs and the inbox are kept on disk and shown at launch while PRime refreshes them
+- Restores lists, repositories, projects, runs and the inbox after you reconnect with the same pasted token
 - Near-live updates: PRime asks GitHub about once a minute whether there are new notifications, using conditional requests, and reloads only when there are
 - Stays within GitHub's rate limits: when GitHub says to wait, PRime shows when it will try again and sends nothing it was told to hold back. Background refreshing slows down while little of your allowance is left
 - Updates itself from GitHub releases, automatically or with **PRime → Check for Updates…**, showing download progress in the sidebar and in Settings
@@ -59,7 +59,7 @@ Press ⌘U in Xcode, or run:
 xcodebuild test -project PRime.xcodeproj -scheme PRime -destination 'platform=macOS'
 ```
 
-The unit tests in `PRimeTests` use Swift Testing, and are run locally; no workflow runs them. They never reach GitHub: requests go to a stub `URLProtocol`. They run inside a debug build of the app, which then doesn't look in your Keychain or sign in.
+The unit tests in `PRimeTests` use Swift Testing, and are run locally; no workflow runs them. They never reach GitHub: requests go to a stub `URLProtocol`. They run inside a debug build of the app, which skips startup sign-in.
 
 ## Install
 
@@ -73,13 +73,13 @@ A build without a Developer ID (see [Signing releases](#signing-releases)) is si
 
 ## Updates
 
-Packaged builds check GitHub for a newer release after launch and every six hours (turn this off in Settings). Installing downloads the disk image, checks it against the SHA-256 checksum GitHub publishes, replaces the app and relaunches. The updater does not check who signed the download, so that checksum and HTTPS are what you are trusting. Without a Developer ID, macOS may ask once after each update to let PRime use its saved Keychain token.
+Packaged builds check GitHub for a newer release after launch and every six hours (turn this off in Settings). Installing downloads the disk image, checks it against the SHA-256 checksum GitHub publishes, replaces the app and relaunches. The updater does not check who signed the download, so that checksum and HTTPS are what you are trusting.
 
 To replace itself, PRime runs without the App Sandbox, with the hardened runtime enabled.
 
 ## Signing releases
 
-The release workflow signs with a Developer ID and notarizes when the repository has these [Actions secrets](https://docs.github.com/actions/security-guides/using-secrets-in-github-actions). It needs an [Apple Developer Program](https://developer.apple.com/programs/) membership.
+The release workflow requires a Developer ID signature and a stapled notarization ticket before it attaches an installer. Configure these [Actions secrets](https://docs.github.com/actions/security-guides/using-secrets-in-github-actions). It needs an [Apple Developer Program](https://developer.apple.com/programs/) membership.
 
 | Secret | What goes in it |
 | --- | --- |
@@ -95,8 +95,6 @@ The release workflow signs with a Developer ID and notarizes when the repository
 4. In App Store Connect, open **Users and Access → Integrations → App Store Connect API**, create a team key with the **Developer** role and download it.
 5. Run `gh secret set NOTARY_KEY < AuthKey_XXXX.p8`, then `gh secret set NOTARY_KEY_ID` and `gh secret set NOTARY_ISSUER_ID`.
 6. Delete the exported `.p12`, and keep the `.p8` somewhere safe.
-
-The first update to a signed build asks for the Keychain once more; choose **Always Allow**.
 
 ## Versioning and releases
 
@@ -126,7 +124,7 @@ PRime uses a [classic personal access token](https://github.com/settings/tokens/
 | `read:org` | Organization repositories and projects |
 | `project` | Projects boards |
 
-The token is stored in your macOS Keychain and is only sent to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are stored and sent unchanged.
+PRime keeps the token in memory until you quit or sign out and sends it only to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are sent unchanged.
 
 The last loaded lists and inbox, including titles and descriptions from private repositories, are saved in `~/Library/Caches` in a file only your user can read. It never holds the token, is shown only with the token it was read with, and is deleted when you sign out or connect another token.
 
@@ -138,7 +136,7 @@ PRime can also sign in through the browser with GitHub's device flow: it shows a
 2. On the app's page, turn on **Enable Device Flow**.
 3. Put its client ID in `appClientID` in [DeviceSignIn.swift](PRime/Services/DeviceSignIn.swift). The ID is public; don't add a client secret.
 
-It asks for the same scopes as above, and what it receives is kept in your Keychain like a pasted token. If the OAuth app issues tokens that expire (GitHub's default for new apps), PRime keeps the refresh token too and renews the access token by itself.
+It asks for the same scopes as above, and keeps the resulting credentials in memory for the current session. If the OAuth app issues tokens that expire (GitHub's default for new apps), PRime keeps the refresh token too and renews the access token by itself.
 
 ## Demo mode
 
@@ -170,7 +168,7 @@ PRime colours code with a small tokenizer of its own (Swift, JavaScript and Type
 | Folder | Contents |
 | --- | --- |
 | `PRime/Models` | Data types |
-| `PRime/Services` | GitHub GraphQL and REST client, Keychain, notifications, updates |
+| `PRime/Services` | GitHub GraphQL and REST client, notifications, updates |
 | `PRime/Store` | App state and demo data |
 | `PRime/Views` | SwiftUI interface |
 | `PRimeTests` | Unit tests |

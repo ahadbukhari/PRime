@@ -13,6 +13,7 @@ struct ReleaseList: View {
     @State private var showNew = false
     @State private var publishing: RepoRelease?
     @State private var publishError: String?
+    @State private var publishingID: RepoRelease.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,7 +29,8 @@ struct ReleaseList: View {
             ForEach(releases) { release in
                 ReleaseCard(release: release,
                             build: runs.first { $0.event == "release" && $0.head_branch == release.tag_name },
-                            canPublish: !store.isDemo && !repo.isArchived,
+                            canPublish: !store.isDemo && !repo.isArchived && publishingID == nil,
+                            isPublishing: publishingID == release.id,
                             openRun: { store.open(.run($0)) },
                             publish: { publishing = release })
             }
@@ -40,7 +42,11 @@ struct ReleaseList: View {
                             isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
                             presenting: publishing) { release in
             Button("Publish Release") {
+                guard publishingID == nil else { return }
+                publishingID = release.id
+                publishError = nil
                 Task {
+                    defer { publishingID = nil }
                     do {
                         try await store.service.publish(release, in: repo.fullName)
                         publishError = nil
@@ -65,6 +71,7 @@ private struct ReleaseCard: View {
     let release: RepoRelease
     let build: WorkflowRun?
     let canPublish: Bool
+    let isPublishing: Bool
     let openRun: (WorkflowRun) -> Void
     let publish: () -> Void
     @State private var expanded = false
@@ -77,7 +84,9 @@ private struct ReleaseCard: View {
                 if release.prerelease { Pill(text: "Pre-release", color: .purple) }
                 Spacer()
                 if release.draft {
-                    Button("Publish…", action: publish)
+                    Button(action: publish) {
+                        LoadingLabel("Publish…", working: "Publishing…", isWorking: isPublishing)
+                    }
                         .buttonStyle(ActionStyle(color: Color(hex: "1F8F45"), prominent: true))
                         .disabled(!canPublish)
                 }
@@ -153,7 +162,9 @@ struct NewReleaseSheet: View {
     @State private var notes = ""
     @State private var prerelease = false
     @State private var latest = true
-    @State private var isWorking = false
+    private enum Operation { case notes, draft, publish }
+    @State private var operation: Operation?
+    private var isWorking: Bool { operation != nil }
     @State private var confirming = false
     @State private var error: String?
 
@@ -205,7 +216,10 @@ struct NewReleaseSheet: View {
             HStack {
                 Text("Release notes")
                 Spacer()
-                Button("Generate Notes", systemImage: "wand.and.stars") { generate() }
+                Button(action: generate) {
+                    LoadingLabel("Generate Notes", working: "Generating Notes…",
+                                 isWorking: operation == .notes, systemImage: "wand.and.stars")
+                }
                     .disabled(!RepoRelease.isValidTag(tag) || target.isEmpty || isWorking || store.isDemo)
                     .help("List the pull requests merged since the previous release")
             }
@@ -222,11 +236,15 @@ struct NewReleaseSheet: View {
             }
             HStack {
                 if store.isDemo { Text("Disabled with demo data").font(.caption).foregroundStyle(.secondary) }
-                if isWorking { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Draft") { send(draft: true) }.disabled(!canSend)
-                Button("Make Release…") { confirming = true }
+                Button { send(draft: true) } label: {
+                    LoadingLabel("Save Draft", working: "Saving Draft…", isWorking: operation == .draft)
+                }
+                .disabled(!canSend)
+                Button { confirming = true } label: {
+                    LoadingLabel("Make Release…", working: "Publishing Release…", isWorking: operation == .publish)
+                }
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSend)
             }
@@ -241,9 +259,11 @@ struct NewReleaseSheet: View {
     }
 
     private func generate() {
-        isWorking = true
+        guard !isWorking else { return }
+        operation = .notes
+        error = nil
         Task {
-            defer { isWorking = false }
+            defer { operation = nil }
             do {
                 let generated = try await store.service.releaseNotes(in: repo.fullName, tag: tag, target: target)
                 // Keep anything already typed above the generated list.
@@ -256,18 +276,20 @@ struct NewReleaseSheet: View {
     }
 
     private func send(draft: Bool) {
+        guard canSend else { return }
         let release = NewRelease(tag_name: tag, target_commitish: target, name: title.isEmpty ? tag : title,
                                  body: notes, draft: draft, prerelease: prerelease,
                                  make_latest: latest && !prerelease ? "true" : "false")
-        isWorking = true
+        operation = draft ? .draft : .publish
+        error = nil
         Task {
+            defer { operation = nil }
             do {
                 try await store.service.createRelease(release, in: repo.fullName)
                 dismiss()
                 await created()
             } catch {
                 self.error = error.localizedDescription
-                isWorking = false
             }
         }
     }

@@ -34,7 +34,7 @@ final class FilesModel {
     private(set) var threadTarget: ReviewThread?
     private var lastThread: ReviewThread?
     /// Paths whose tick is on its way to GitHub.
-    private var sending: Set<String> = []
+    private(set) var sending: Set<String> = []
 
     var currentFile: String? { topFile ?? selected ?? files.first?.filename }
 
