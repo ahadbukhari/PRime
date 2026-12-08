@@ -96,3 +96,28 @@ struct RepoReleaseTagTests {
         #expect(!RepoRelease.isValidTag(tag))
     }
 }
+
+struct ReleasePublishingTests {
+    private let published = """
+    {"id":7,"tag_name":"v1.0.18","draft":false,"prerelease":false,
+    "created_at":"2026-01-01T00:00:00Z","published_at":"2026-01-01T00:01:00Z",
+    "html_url":"https://github.com/octocat/pulse/releases/tag/v1.0.18","assets":[]}
+    """
+
+    @Test func usesTheCreatedReleaseWithoutASecondRequest() async throws {
+        let stub = GitHubStub([.json(published, status: 201)])
+        let request = NewRelease(tag_name: "v1.0.18", target_commitish: "main", name: "Test release",
+                                 body: "", draft: false, prerelease: false, make_latest: "true")
+        let release = try await stub.service().createRelease(request, in: "octocat/pulse")
+        #expect(release.tag_name == request.tag_name)
+        #expect(release.published_at != nil)
+        #expect(stub.requests.map(\.method) == ["POST"])
+    }
+
+    @Test func readsReleaseWorkflowRunsSeparatelyFromOtherRuns() async throws {
+        let stub = GitHubStub([.json(#"{"workflow_runs":[]}"#)])
+        let runs = try await stub.service().runs(in: "octocat/pulse", limit: 30, releaseOnly: true)
+        #expect(runs.isEmpty)
+        #expect(stub.requests.first?.target == "/repos/octocat/pulse/actions/runs?per_page=30&event=release")
+    }
+}

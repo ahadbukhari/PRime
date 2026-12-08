@@ -1,9 +1,10 @@
 import Foundation
 
 extension GitHubService {
-    func runs(in repo: String, limit: Int) async throws -> [WorkflowRun] {
+    func runs(in repo: String, limit: Int, releaseOnly: Bool = false) async throws -> [WorkflowRun] {
         nonisolated struct Response: Decodable { let workflow_runs: [WorkflowRun] }
-        let data = try await rest("/repos/\(repo)/actions/runs?per_page=\(limit)")
+        let event = releaseOnly ? "&event=release" : ""
+        let data = try await rest("/repos/\(repo)/actions/runs?per_page=\(limit)\(event)")
         return try decoder.decode(Response.self, from: data).workflow_runs
     }
 

@@ -67,6 +67,7 @@ struct RepoDetailView: View {
     @State private var filtersPresented = false
     @State private var filterDraft = RepoItemFilters()
     @State private var releases: [RepoRelease] = []
+    @State private var releaseRevision = 0
     @State private var releasesError: String?
     @State private var showNewPullRequest = false
     @State private var showNewIssue = false
@@ -269,7 +270,7 @@ struct RepoDetailView: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else {
                 ReleaseList(repo: repo, releases: releases, runs: runs, error: releasesError, store: store,
-                            reload: loadReleases)
+                            changed: acceptRelease, reload: loadReleases)
             }
         }
     }
@@ -426,6 +427,13 @@ struct RepoDetailView: View {
         }
     }
 
+    private func acceptRelease(_ release: RepoRelease) {
+        releaseRevision += 1
+        releases.removeAll { $0.id == release.id }
+        releases.insert(release, at: 0)
+        releasesError = nil
+    }
+
     private func loadReleases() async {
         let key = LoadKey(active: true, updated: store.lastUpdated)
         #if DEBUG
@@ -435,14 +443,16 @@ struct RepoDetailView: View {
             return
         }
         #endif
+        let revision = releaseRevision
         do {
             let loaded = try await store.service.releases(in: repo.fullName)
             try Task.checkCancellation()
+            guard revision == releaseRevision else { return }
             releases = loaded
             releasesLoaded = key
             releasesError = nil
         } catch {
-            if !Task.isCancelled { releasesError = error.localizedDescription }
+            if !Task.isCancelled, revision == releaseRevision { releasesError = error.localizedDescription }
         }
     }
 }

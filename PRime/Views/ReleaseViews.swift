@@ -8,12 +8,29 @@ struct ReleaseList: View {
     let runs: [WorkflowRun]
     let error: String?
     let store: AppStore
+    let changed: (RepoRelease) -> Void
     let reload: () async -> Void
 
     @State private var showNew = false
     @State private var publishing: RepoRelease?
     @State private var publishError: String?
     @State private var publishingID: RepoRelease.ID?
+    @State private var releaseRuns: [WorkflowRun] = []
+    @State private var checkedAt = Date.now
+
+    private var publishedIDs: [RepoRelease.ID] { releases.filter { !$0.draft }.map(\.id) }
+
+    private func build(for release: RepoRelease) -> WorkflowRun? {
+        guard !release.draft else { return nil }
+        return (runs + releaseRuns)
+            .filter { $0.event == "release" && $0.head_branch == release.tag_name }
+            .max { ($0.created_at, $0.updated_at) < ($1.created_at, $1.updated_at) }
+    }
+
+    private func awaitingBuild(_ release: RepoRelease) -> Bool {
+        guard !release.draft, let published = release.published_at else { return false }
+        return checkedAt.timeIntervalSince(published) < 5 * 60
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,15 +45,17 @@ struct ReleaseList: View {
             }
             ForEach(releases) { release in
                 ReleaseCard(release: release,
-                            build: runs.first { $0.event == "release" && $0.head_branch == release.tag_name },
+                            build: build(for: release),
+                            awaitingBuild: awaitingBuild(release),
                             canPublish: !store.isDemo && !repo.isArchived && publishingID == nil,
                             isPublishing: publishingID == release.id,
                             openRun: { store.open(.run($0)) },
                             publish: { publishing = release })
             }
         }
+        .task(id: publishedIDs) { await watchBuilds() }
         .sheet(isPresented: $showNew) {
-            NewReleaseSheet(repo: repo, existing: releases, store: store, created: reload)
+            NewReleaseSheet(repo: repo, existing: releases, store: store, created: changed)
         }
         .confirmationDialog("Publish \(publishing?.title ?? "this release")?",
                             isPresented: Binding(get: { publishing != nil }, set: { if !$0 { publishing = nil } }),
@@ -48,9 +67,9 @@ struct ReleaseList: View {
                 Task {
                     defer { publishingID = nil }
                     do {
-                        try await store.service.publish(release, in: repo.fullName)
-                        publishError = nil
-                        await reload()
+                        let published = try await store.service.publish(release, in: repo.fullName)
+                        checkedAt = .now
+                        changed(published)
                     } catch {
                         publishError = error.localizedDescription
                     }
@@ -58,6 +77,43 @@ struct ReleaseList: View {
             }
         } message: { _ in
             Text(publishWarning(repo))
+        }
+    }
+
+    private func watchBuilds() async {
+        guard !store.isDemo, !publishedIDs.isEmpty else { return }
+        let session = store.generation
+        var interval = Duration.seconds(3)
+        while !Task.isCancelled, session == store.generation {
+            checkedAt = .now
+            do {
+                let updated = try await store.service.runs(in: repo.fullName, limit: 30, releaseOnly: true)
+                try Task.checkCancellation()
+                guard session == store.generation else { return }
+                let completed = releases.contains { release in
+                    build(for: release)?.state != .success && updated.contains {
+                        $0.head_branch == release.tag_name && $0.state == .success
+                    }
+                }
+                releaseRuns = updated
+                if completed { await reload() }
+            } catch is CancellationError {
+                return
+            } catch is RateLimit {
+                return
+            } catch {
+                if Task.isCancelled { return }
+            }
+            let waiting = releases.contains { release in
+                build(for: release).map { $0.state.isActive } ?? awaitingBuild(release)
+            }
+            guard waiting else { return }
+            do {
+                try await Task.sleep(for: interval)
+                interval = min(interval + .seconds(2), .seconds(10))
+            } catch {
+                return
+            }
         }
     }
 }
@@ -70,6 +126,7 @@ private func publishWarning(_ repo: Repo) -> String {
 private struct ReleaseCard: View {
     let release: RepoRelease
     let build: WorkflowRun?
+    let awaitingBuild: Bool
     let canPublish: Bool
     let isPublishing: Bool
     let openRun: (WorkflowRun) -> Void
@@ -106,12 +163,17 @@ private struct ReleaseCard: View {
             .foregroundStyle(.secondary)
             if let build {
                 Button { openRun(build) } label: {
-                    Label(buildLabel(build.state), systemImage: build.state.symbol)
+                    LoadingLabel(buildLabel(build.state), working: buildLabel(build.state),
+                                 isWorking: build.state.isActive, systemImage: build.state.symbol)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(build.state.color)
                 }
                 .buttonStyle(.plain)
                 .help("Show the workflow run")
+            } else if awaitingBuild {
+                ProgressView("Waiting for GitHub Actions…")
+                    .controlSize(.small)
+                    .font(.caption)
             }
             ForEach(release.assets) { asset in
                 Link(destination: asset.browser_download_url) {
@@ -153,7 +215,7 @@ struct NewReleaseSheet: View {
     let repo: Repo
     let existing: [RepoRelease]
     let store: AppStore
-    let created: () async -> Void
+    let created: (RepoRelease) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var tag: String
@@ -168,7 +230,7 @@ struct NewReleaseSheet: View {
     @State private var confirming = false
     @State private var error: String?
 
-    init(repo: Repo, existing: [RepoRelease], store: AppStore, created: @escaping () async -> Void) {
+    init(repo: Repo, existing: [RepoRelease], store: AppStore, created: @escaping (RepoRelease) -> Void) {
         self.repo = repo
         self.existing = existing
         self.store = store
@@ -285,9 +347,9 @@ struct NewReleaseSheet: View {
         Task {
             defer { operation = nil }
             do {
-                try await store.service.createRelease(release, in: repo.fullName)
+                let published = try await store.service.createRelease(release, in: repo.fullName)
+                created(published)
                 dismiss()
-                await created()
             } catch {
                 self.error = error.localizedDescription
             }
