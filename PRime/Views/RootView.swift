@@ -59,10 +59,14 @@ struct RootView: View {
                     .accessibilityHidden(true)
                 }
             }
+            .accessibilityHidden(store.quickOpen.isShown)
             .overlay {
                 if store.quickOpen.isShown { QuickOpenPanel(store: store) }
             }
-            .onChange(of: store.location) { old, new in store.navigation.record(from: old, to: new) }
+            .onChange(of: store.location) { old, new in
+                store.navigation.record(from: old, to: new)
+                store.recordQuickVisit()
+            }
             .onChange(of: store.isDetailExpanded) { _, expanded in
                 if expanded {
                     (columnsBeforeExpanding, sidebarFolded) = (columns, !(columns == .detailOnly))

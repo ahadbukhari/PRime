@@ -4,11 +4,15 @@ import Foundation
 nonisolated enum QuickResult: Hashable, Sendable, Identifiable {
     case repo(Repo)
     case item(WorkItem)
+    case page(QuickPage)
+    case code(CodeLocation)
 
     var id: String {
         switch self {
         case .repo(let repo): "repo:\(repo.fullName.lowercased())"
         case .item(let item): "item:\(item.id)"
+        case .page(let page): "page:\(page.rawValue)"
+        case .code(let location): "code:\(location.webURL.absoluteString)"
         }
     }
 
@@ -16,7 +20,94 @@ nonisolated enum QuickResult: Hashable, Sendable, Identifiable {
         switch self {
         case .repo(let repo): repo.url
         case .item(let item): item.url
+        case .page: nil
+        case .code(let location): location.webURL
         }
+    }
+}
+
+nonisolated enum QuickPage: String, CaseIterable, Sendable {
+    case overview = "Overview"
+    case inbox = "Notifications"
+    case pullRequests = "Pull Requests"
+    case reviewRequests = "Review Requests"
+    case issues = "Issues"
+    case repositories = "Repositories"
+    case actions = "Actions"
+    case projects = "Projects"
+
+    var symbol: String {
+        switch self {
+        case .overview: "house"
+        case .inbox: "tray"
+        case .pullRequests, .reviewRequests: "arrow.triangle.pull"
+        case .issues: "smallcircle.filled.circle"
+        case .repositories: "chevron.left.forwardslash.chevron.right"
+        case .actions: "play.circle"
+        case .projects: "square.stack.3d.up"
+        }
+    }
+
+    var aliases: String {
+        switch self {
+        case .inbox: "inbox"
+        case .actions: "workflows runs"
+        case .repositories: "code repos"
+        case .pullRequests: "prs pulls"
+        default: ""
+        }
+    }
+}
+
+/// An exact repository or item reference, as opposed to a text search.
+nonisolated struct QuickReference: Hashable, Sendable {
+    let owner: String
+    let name: String
+    var number: Int?
+    var kind: ItemKind?
+
+    var repo: String { "\(owner)/\(name)" }
+
+    init?(_ text: String, currentRepo: String? = nil) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path: [String]
+        if let url = URLComponents(string: value), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+            guard url.host?.lowercased() == "github.com", url.user == nil, url.password == nil else { return nil }
+            path = url.path.split(separator: "/").map(String.init)
+            if path.count >= 4, ["pull", "issues"].contains(path[2]) {
+                guard let number = Self.itemNumber(path[3]) else { return nil }
+                self.number = number
+                kind = path[2] == "pull" ? .pullRequest : .issue
+            } else if path.count != 2 {
+                return nil
+            }
+        } else {
+            let parts = value.split(separator: "#", omittingEmptySubsequences: false)
+            guard parts.count <= 2 else { return nil }
+            if parts.count == 2 {
+                guard let number = Self.itemNumber(String(parts[1])) else { return nil }
+                self.number = number
+            }
+            let givenRepo = String(parts[0])
+            path = (givenRepo.isEmpty ? currentRepo ?? "" : givenRepo)
+                .split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard path.count == 2 else { return nil }
+        }
+        guard path.count >= 2, path.prefix(2).allSatisfy({
+            $0 != "." && $0 != ".." && $0.wholeMatch(of: /[A-Za-z0-9_.-]+/) != nil
+        }) else { return nil }
+        owner = path[0]
+        name = path[1]
+    }
+
+    private static func itemNumber(_ text: String) -> Int? {
+        guard text.wholeMatch(of: /[0-9]{1,10}/) != nil, let number = Int32(text), number > 0 else { return nil }
+        return Int(number)
+    }
+
+    func matches(_ item: WorkItem) -> Bool {
+        item.number == number && item.repo.caseInsensitiveCompare(repo) == .orderedSame
+            && (kind == nil || kind == item.kind)
     }
 }
 

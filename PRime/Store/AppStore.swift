@@ -100,6 +100,7 @@ final class AppStore {
     private(set) var lastSelection: [SidebarMode: SidebarSelection] = [.activity: .overview]
     var search = ""
     var repoTab = RepoTab.code
+    @ObservationIgnored var repoLists: [String: RepoListPreferences] = [:]
     /// Repository groups the user has folded away.
     var collapsedRepos: Set<String> = []
 
@@ -116,6 +117,9 @@ final class AppStore {
     var inbox = NotificationInbox()
     var history: [HistoryKey: PRHistory] = [:]
     /// Line comments not yet sent, by pull request id.
+    @ObservationIgnored var pullRequestDetails = RecentContent<String, ItemDetail>(capacity: 8)
+    /// Review positions and completed detail opens for this sign-in session, keyed by pull request ID.
+    @ObservationIgnored var reviewPositions: [String: ReviewPosition] = [:]
     var reviewDrafts = AppStore.loadReviewDrafts()
     /// Folders, files and branches read on repositories' Code tabs.
     var code = CodeBrowser()
@@ -327,6 +331,9 @@ final class AppStore {
         announcements = [:]
         inbox = NotificationInbox()
         history = [:]
+        pullRequestDetails = RecentContent(capacity: 8)
+        reviewPositions = [:]
+        repoLists = [:]
         reviewDrafts = AppStore.loadReviewDrafts()
         code = CodeBrowser()
         quickOpen = QuickOpenState()

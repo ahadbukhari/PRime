@@ -42,6 +42,7 @@ struct DiffReview {
     var canWrite = false
     /// Whether anything may be sent to GitHub now.
     var canPost = false
+    var canMarkViewed = true
     var actions = CommentActions()
     var postNow: (LineRange, String) -> Void = { _, _ in }
 
@@ -64,6 +65,7 @@ struct FilesView: View {
     /// What of the pull request wasn't fetched.
     var detail: ItemDetail?
     let paging: DetailPaging
+    let filePages: Int
     let review: DiffReview
     let failed: (String) -> Void
 
@@ -93,10 +95,19 @@ struct FilesView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onChange(of: model.currentFile, initial: true) { savePosition() }
+        .onChange(of: filePages) { savePosition() }
+    }
+
+    private func savePosition() {
+        guard let path = model.currentFile else { return }
+        review.store.reviewPositions[item.id] = ReviewPosition(path: path, filePages: filePages)
     }
 
     private var controls: some View {
-        HStack(spacing: 10) {
+        let nextFile = model.nextUnviewedFile
+        let nextThread = model.nextUnresolvedThread(in: review.threads)
+        return HStack(spacing: 10) {
             Button("File Tree", systemImage: "sidebar.left") { model.showsTree = !showsTree }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -112,6 +123,24 @@ struct FilesView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            Button("Next Unviewed File", systemImage: "doc.badge.ellipsis") {
+                if let nextFile { model.reveal(nextFile) }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .keyboardShortcut("f", modifiers: [.command, .option])
+            .disabled(nextFile == nil)
+            .help("Next unviewed file (⌥⌘F)")
+            Button("Next Unresolved Thread", systemImage: "bubble.right") {
+                guard let nextThread else { return }
+                review.composer.openThreads[nextThread.id] = true
+                model.reveal(nextThread)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .keyboardShortcut("t", modifiers: [.command, .option])
+            .disabled(nextThread == nil)
+            .help("Next unresolved thread in loaded diffs (⌥⌘T)")
             Toggle("Hide Whitespace", isOn: $ignoresWhitespace)
                 .toggleStyle(.checkbox)
                 .font(.caption)
@@ -144,15 +173,18 @@ struct FilesView: View {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                         ForEach(model.files) { file in
                             FileSection(item: item, file: file, style: style, ignoresWhitespace: ignoresWhitespace,
-                                        model: model, review: review, failed: failed)
+                                        model: model, review: review, failed: failed) { threadID, destination in
+                                proxy.scrollTo(destination, anchor: .center)
+                                model.finishJump(to: threadID)
+                            }
                         }
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 14)
                 }
                 .coordinateSpace(.named(Self.space))
-                .onChange(of: model.scrollRequest) {
-                    guard let path = model.selected else { return }
+                .onChange(of: model.scrollRequest, initial: true) {
+                    guard let path = model.currentFile else { return }
                     proxy.scrollTo(path, anchor: .top)
                 }
                 // The other layout has rows of other heights, so go back to the file being read.
@@ -206,6 +238,11 @@ private enum DiffEntry: Identifiable {
     }
 }
 
+private struct AnnotationPosition: Hashable {
+    let path: String
+    let rowID: String?
+}
+
 /// A file's pinned header and, when open, its diff.
 private struct FileSection: View {
     let item: WorkItem
@@ -215,6 +252,7 @@ private struct FileSection: View {
     let model: FilesModel
     let review: DiffReview
     let failed: (String) -> Void
+    let jumpToThread: (String, AnnotationPosition) -> Void
 
     /// Very long patches start truncated.
     private static let limit = 600
@@ -234,7 +272,13 @@ private struct FileSection: View {
                 .padding(.top, 12)
                 .background(Theme.surface)
                 .onGeometryChange(for: Bool.self) { abs($0.frame(in: .named(FilesView.space)).minY) < 1 } action: {
-                    if $0 { model.topFile = file.filename }
+                    if $0 && model.threadTarget == nil { model.topFile = file.filename }
+                }
+                .task(id: threadJump) {
+                    guard let jump = threadJump else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, model.threadTarget?.id == jump.threadID else { return }
+                    jumpToThread(jump.threadID, jump.position)
                 }
         }
     }
@@ -275,7 +319,7 @@ private struct FileSection: View {
             })
             .toggleStyle(.checkbox)
             .fixedSize()
-            .disabled(model.viewed == nil)
+            .disabled(model.viewed == nil || !review.canMarkViewed)
             .help(model.viewed == nil ? "GitHub didn't say which files you have viewed." : "Mark this file as viewed on GitHub")
         }
         .font(.caption.monospacedDigit())
@@ -285,6 +329,38 @@ private struct FileSection: View {
         .contextMenu {
             Button("Copy Path") { Pasteboard.copy(file.filename) }
         }
+    }
+
+    private struct ThreadJump: Equatable {
+        let threadID: String
+        let position: AnnotationPosition
+    }
+
+    private var loosePosition: AnnotationPosition {
+        AnnotationPosition(path: file.filename, rowID: nil)
+    }
+
+    private var threadJump: ThreadJump? {
+        guard let target = model.threadTarget, target.path == file.filename,
+              threads.contains(where: { $0.id == target.id }) else { return nil }
+
+        let loose = ThreadJump(threadID: target.id, position: loosePosition)
+        if file.patch == nil || (file.deferralReason != nil && !model.requested.contains(file.filename)) {
+            return loose
+        }
+        guard let diff = model.diff(of: file, ignoringWhitespace: ignoresWhitespace) else { return nil }
+        let shown = displayedLines(of: diff)
+        guard let number = target.line, let line = shown.first(where: { $0.matches(target.side, number) }) else {
+            return loose
+        }
+        let rowID: String
+        if style == .split {
+            guard let row = displayedSplitRows(shown, of: diff).first(where: { $0.contains(line.id) }) else { return loose }
+            rowID = "a" + row.id
+        } else {
+            rowID = "a\(line.id)"
+        }
+        return ThreadJump(threadID: target.id, position: AnnotationPosition(path: file.filename, rowID: rowID))
     }
 
     @ViewBuilder
@@ -329,18 +405,25 @@ private struct FileSection: View {
     @ViewBuilder
     private var leftovers: some View {
         let all = threads.map(Annotation.thread) + drafts.map(Annotation.draft)
-        if !all.isEmpty { annotations(all) }
+        if !all.isEmpty { annotations(all).id(loosePosition) }
+    }
+
+    private func displayedLines(of diff: PreparedDiff) -> [DiffLine] {
+        model.showsAll.contains(file.filename) ? diff.lines : Array(diff.lines.prefix(Self.limit))
+    }
+
+    private func displayedSplitRows(_ shown: [DiffLine], of diff: PreparedDiff) -> [SplitRow] {
+        shown.count == diff.lines.count ? diff.splitRows : SplitRow.pairing(shown)
     }
 
     @ViewBuilder
     private func lines(of diff: PreparedDiff) -> some View {
-        let showsAll = model.showsAll.contains(file.filename)
-        let shown = showsAll ? diff.lines : Array(diff.lines.prefix(Self.limit))
+        let shown = displayedLines(of: diff)
         let placed = Placement(lines: shown, threads: threads, drafts: drafts,
                                composing: review.composer.range.flatMap { $0.path == file.filename ? $0 : nil },
                                editing: review.composer.editing)
         let entries = style == .unified ? unified(shown, placed)
-            : split(showsAll || shown.count == diff.lines.count ? diff.splitRows : SplitRow.pairing(shown), placed)
+            : split(displayedSplitRows(shown, of: diff), placed)
 
         if diff.hasOnlyWhitespaceChanges {
             Text("Only whitespace changed in this file.")
@@ -362,12 +445,15 @@ private struct FileSection: View {
             case .split(let row, let selected):
                 splitRow(row, selected: selected, diff: diff)
                     .cardSlice(.middle)
-            case .annotations(_, let list):
-                if style == .unified {
-                    annotations(list)
-                } else {
-                    sidedAnnotations(list)
+            case .annotations(let id, let list):
+                Group {
+                    if style == .unified {
+                        annotations(list)
+                    } else {
+                        sidedAnnotations(list)
+                    }
                 }
+                .id(AnnotationPosition(path: file.filename, rowID: id))
             }
         }
         if diff.lines.count > shown.count {
@@ -379,7 +465,7 @@ private struct FileSection: View {
                 .cardSlice(.middle)
         }
         if !placed.loose.isEmpty {
-            annotations(placed.loose)
+            annotations(placed.loose).id(loosePosition)
         }
     }
 

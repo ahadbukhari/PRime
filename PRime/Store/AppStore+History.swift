@@ -5,12 +5,14 @@ nonisolated enum PRScope: Hashable, Sendable {
     case filter(PRFilter)
     /// "owner/name".
     case repo(String)
+    case repoIssues(String)
 
     func queries(login: String, state: PRState) -> [String] {
         switch self {
         case .filter(let filter): filter.searchQueries(login: login, state: state)
         // A repository picked by name shows everything in it, archived or not.
         case .repo(let name): ["repo:\(name) is:pr \(state == .open ? "is:open" : state.qualifier) sort:updated-desc"]
+        case .repoIssues(let name): ["repo:\(name) is:issue is:\(state == .closed ? "closed" : "open") sort:updated-desc"]
         }
     }
 }
@@ -18,6 +20,45 @@ nonisolated enum PRScope: Hashable, Sendable {
 nonisolated struct HistoryKey: Hashable, Sendable {
     let scope: PRScope
     let state: PRState
+    var filters = RepoItemFilters()
+
+    func queries(login: String) -> [String] {
+        scope.queries(login: login, state: state).map { $0 + filters.qualifiers }
+    }
+}
+
+nonisolated struct RepoItemFilters: Hashable, Sendable {
+    var author = ""
+    var assignee = ""
+    var label = ""
+
+    var isEmpty: Bool { author.isEmpty && assignee.isEmpty && label.isEmpty }
+
+    var normalized: Self {
+        RepoItemFilters(author: Self.login(author), assignee: Self.login(assignee),
+                        label: label.split(whereSeparator: \.isNewline).joined(separator: " ")
+                            .trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func login(_ text: String) -> String {
+        let login = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if login == "@me" { return login }
+        let value = String(login.drop(while: { $0 == "@" }))
+        return value.wholeMatch(of: /[A-Za-z0-9-]+/) == nil ? "" : value
+    }
+
+    var qualifiers: String {
+        let values = normalized
+        var result = ""
+        if !values.author.isEmpty { result += " author:\(values.author)" }
+        if !values.assignee.isEmpty { result += " assignee:\(values.assignee)" }
+        if !values.label.isEmpty {
+            let escaped = values.label.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            result += " label:\"\(escaped)\""
+        }
+        return result
+    }
 }
 
 /// Pull requests that a refresh doesn't bring: merged and closed ones, and whole repositories.
@@ -43,8 +84,13 @@ extension AppStore {
 
     func loadOlder(_ key: HistoryKey) async {
         guard canLoadOlder(key), history[key]?.isLoading == false else { return }
-        history[key]?.pages += 1
+        let session = generation
+        let pages = history[key]?.pages ?? 1
+        history[key]?.pages = pages + 1
         await loadHistory(key)
+        if session == generation, history[key]?.error != nil, history[key]?.pages == pages + 1 {
+            history[key]?.pages = pages
+        }
     }
 
     func loadHistory(_ key: HistoryKey) async {
@@ -68,7 +114,7 @@ extension AppStore {
         do {
             var byID: [String: WorkItem] = [:]
             var hasMore = false
-            for query in key.scope.queries(login: login, state: key.state) {
+            for query in key.queries(login: login) {
                 var cursor: String?
                 for page in 1...entry.pages {
                     let result = try await service.searchPage(query, after: cursor)
@@ -78,6 +124,7 @@ extension AppStore {
                     if page == entry.pages { hasMore = true }
                 }
             }
+            try Task.checkCancellation()
             guard isCurrent else { return }
             history[key]?.items = byID.values.sorted { $0.updatedAt > $1.updatedAt }
             history[key]?.hasMore = hasMore

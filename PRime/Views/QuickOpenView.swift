@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The ⌘K panel: type to jump to a loaded repository, pull request or issue, or search all of GitHub.
+/// Search GitHub, browsed paths, and app destinations from one keyboard-driven panel.
 /// Arrows choose, return opens, ⌘return opens on GitHub and escape closes.
 struct QuickOpenPanel: View {
     let store: AppStore
@@ -13,6 +13,21 @@ struct QuickOpenPanel: View {
         case failed(String)
     }
 
+    private enum Scope: String, CaseIterable {
+        case all = "All"
+        case gitHub = "GitHub"
+        case files = "Files"
+        case pages = "Go To"
+
+        var searchesGitHub: Bool { self == .all || self == .gitHub }
+    }
+
+    private struct SearchInput: Equatable {
+        let text: String
+        let scope: Scope
+        let attempt: Int
+    }
+
     private struct Section: Identifiable {
         let title: String
         let results: [QuickResult]
@@ -23,8 +38,10 @@ struct QuickOpenPanel: View {
     private static let debounce = Duration.milliseconds(450)
 
     @State private var query = ""
+    @State private var scope = Scope.all
     @State private var chosen: QuickResult.ID?
     @State private var remote = Remote.idle
+    @State private var remoteInput: SearchInput?
     /// Bumped to try a failed search again.
     @State private var attempt = 0
     /// How tall the results are, so that a short list doesn't leave a tall panel.
@@ -33,14 +50,55 @@ struct QuickOpenPanel: View {
 
     private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var input: SearchInput {
+        if text.lowercased().hasPrefix("file:") {
+            return SearchInput(text: String(text.dropFirst(5)).trimmingCharacters(in: .whitespaces),
+                               scope: .files, attempt: attempt)
+        }
+        return SearchInput(text: text, scope: scope, attempt: attempt)
+    }
+
+    private var currentRemote: Remote { remoteInput == input ? remote : .idle }
+
     private var sections: [Section] {
-        let local = store.quickMatches(text)
-        var sections = [
-            Section(title: text.isEmpty ? "Recent Repositories" : "Repositories", results: local.repos.map { .repo($0) }),
-            Section(title: text.isEmpty ? "Recently Updated" : "Pull Requests and Issues",
-                    results: local.items.map { .item($0) })
-        ]
-        if case .found(let found) = remote {
+        let input = input
+        if input.scope == .files {
+            let files = input.text.isEmpty ? store.quickOpen.recent.filter {
+                if case .code = $0 { return true }
+                return false
+            } : store.quickFiles(input.text)
+            return files.isEmpty ? [] : [Section(title: input.text.isEmpty ? "Recently Opened" : "Browsed Files and Folders",
+                                                  results: files)]
+        }
+        if input.scope == .pages {
+            let pages = store.quickPages(input.text)
+            return pages.isEmpty ? [] : [Section(title: "Go To", results: pages)]
+        }
+        let reference = QuickReference(text, currentRepo: store.currentRepositoryName)
+        let exact = reference.map(store.exactMatch)
+        let local = exact.map { ($0.repos, $0.items) } ?? store.quickMatches(text)
+        let repos = local.0.map { QuickResult.repo($0) }
+        let items = local.1.map { QuickResult.item($0) }
+        var sections: [Section]
+        let recent = store.quickOpen.recent.filter {
+            if scope == .gitHub, case .code = $0 { return false }
+            return true
+        }
+        if text.isEmpty && !recent.isEmpty {
+            sections = [Section(title: "Recently Opened", results: recent)]
+        } else {
+            sections = [
+                Section(title: text.isEmpty ? "Repositories" : "Matching Repositories", results: repos),
+                Section(title: text.isEmpty ? "Recently Updated" : "Pull Requests and Issues", results: items)
+            ]
+        }
+        if scope == .all, reference?.number == nil, !text.contains("://") {
+            let pages = Section(title: "Go to", results: store.quickPages(text))
+            let files = Section(title: "Browsed Files and Folders", results: store.quickFiles(text))
+            if text.isEmpty { sections.append(pages) }
+            else { sections.insert(contentsOf: [pages, files], at: 0) }
+        }
+        if case .found(let found) = currentRemote {
             // What is already listed above isn't repeated.
             let shown = Set(sections.flatMap(\.results).map(\.id))
             let others = (found.repos.map { QuickResult.repo($0) } + found.items.map { QuickResult.item($0) })
@@ -63,29 +121,31 @@ struct QuickOpenPanel: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 field(results: results, current: current)
+                scopeBar
                 Rectangle().fill(Theme.line).frame(height: 1)
                 list(sections, current: current)
                 Rectangle().fill(Theme.line).frame(height: 1)
-                footer
+                footer(current: current)
             }
-            .frame(width: 640)
+            .frame(maxWidth: 640)
             .background(Theme.surface, in: .rect(cornerRadius: 16))
             .clipShape(.rect(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line))
             .shadow(color: .black.opacity(0.3), radius: 30, y: 14)
+            .padding(.horizontal, 24)
             .padding(.top, 60)
             .padding(.bottom, 30)
             .accessibilityAddTraits(.isModal)
         }
         .onAppear { focused = true }
-        .onChange(of: text) { chosen = nil }
-        .task(id: "\(attempt) \(text)") { await search(text) }
+        .onChange(of: input) { chosen = nil }
+        .task(id: input) { await search(input) }
     }
 
     private func field(results: [QuickResult], current: QuickResult?) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Jump to a repository, pull request or issue", text: $query)
+            TextField("Search or go to…", text: $query)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .focused($focused)
@@ -97,20 +157,64 @@ struct QuickOpenPanel: View {
                     activate(current, onGitHub: press.modifiers.contains(.command))
                     return .handled
                 }
-                // Focus has nowhere else to go.
-                .onKeyPress(.tab) { .handled }
+                .onKeyPress(keys: [.tab]) { press in
+                    cycleScope(press.modifiers.contains(.shift) ? -1 : 1)
+                    return .handled
+                }
                 .onSubmit { activate(current, onGitHub: false) }
                 .onExitCommand { close() }
+            if !query.isEmpty {
+                Button("Clear Search", systemImage: "xmark.circle.fill") {
+                    query = ""
+                    focused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+            }
         }
         .font(.system(size: 17))
         .padding(.horizontal, 18)
         .frame(height: 54)
     }
 
+    private var scopeBar: some View {
+        HStack(spacing: 6) {
+            ForEach(Scope.allCases, id: \.self) { option in
+                let selected = input.scope == option
+                Button { selectScope(option) } label: {
+                    Text(option.rawValue)
+                        .font(.caption.weight(selected ? .semibold : .regular))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 8)
+    }
+
+    private func selectScope(_ option: Scope) {
+        if text.lowercased().hasPrefix("file:") { query = input.text }
+        scope = option
+        focused = true
+    }
+
+    private func cycleScope(_ step: Int) {
+        let options = Scope.allCases
+        let index = options.firstIndex(of: input.scope) ?? 0
+        selectScope(options[(index + step + options.count) % options.count])
+    }
+
     private func list(_ sections: [Section], current: QuickResult?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(sections) { section in
                         Text(section.title)
                             .font(.system(size: 11, weight: .semibold))
@@ -135,6 +239,7 @@ struct QuickOpenPanel: View {
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { resultsHeight = $0 }
             }
             .frame(maxHeight: min(resultsHeight, 440))
+            .onChange(of: input) { proxy.scrollTo("top", anchor: .top) }
             .onChange(of: chosen) { _, id in
                 // The first row brings its heading with it.
                 if let id, id != sections.first?.results.first?.id { proxy.scrollTo(id) }
@@ -147,34 +252,42 @@ struct QuickOpenPanel: View {
     @ViewBuilder
     private func status(isEmpty: Bool) -> some View {
         Group {
-            switch remote {
-            case .idle:
+            if input.scope == .files {
                 if isEmpty {
-                    Text(text.isEmpty ? "Nothing loaded yet" : "No loaded matches")
+                    Text(input.text.isEmpty ? "Search files and folders you’ve browsed" : "No matching files in browsed folders")
                 }
-                if !text.isEmpty && text.count < AppStore.shortestSearch {
-                    Text("Type \(AppStore.shortestSearch) characters to search all of GitHub")
-                }
-            case .searching:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Searching GitHub…")
-                }
-            case .waiting(let until):
-                HStack(spacing: 4) {
-                    Image(systemName: "hourglass")
-                    Text("GitHub's search limit is reached. Searching again in")
-                    Text(timerInterval: Date.now...max(until, .now), countsDown: true).monospacedDigit()
-                }
-            case .found(let found):
-                if found.repos.isEmpty && found.items.isEmpty { Text("Nothing found on GitHub") }
-                else if isEmpty { Text("No other matches") }
-            case .failed(let message):
-                HStack(spacing: 8) {
-                    Text(message).foregroundStyle(.red).lineLimit(2)
-                    Button("Try Again") {
-                        attempt += 1
-                        focused = true
+            } else if input.scope == .pages {
+                if isEmpty { Text("No matching app destinations") }
+            } else {
+                switch currentRemote {
+                case .idle:
+                    if isEmpty {
+                        Text(text.isEmpty ? "Nothing loaded yet" : "No loaded matches")
+                    }
+                    if !text.isEmpty && text.count < AppStore.shortestSearch {
+                        Text("Type \(AppStore.shortestSearch) characters to search all of GitHub")
+                    }
+                case .searching:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Searching GitHub…")
+                    }
+                case .waiting(let until):
+                    HStack(spacing: 4) {
+                        Image(systemName: "hourglass")
+                        Text("GitHub's search limit is reached. Searching again in")
+                        Text(timerInterval: Date.now...max(until, .now), countsDown: true).monospacedDigit()
+                    }
+                case .found(let found):
+                    if found.repos.isEmpty && found.items.isEmpty { Text("Nothing found on GitHub") }
+                    else if isEmpty { Text("No other matches") }
+                case .failed(let message):
+                    HStack(spacing: 8) {
+                        Text(message).foregroundStyle(.red).lineLimit(2)
+                        Button("Try Again") {
+                            attempt += 1
+                            focused = true
+                        }
                     }
                 }
             }
@@ -185,11 +298,12 @@ struct QuickOpenPanel: View {
         .padding(.vertical, 8)
     }
 
-    private var footer: some View {
+    private func footer(current: QuickResult?) -> some View {
         HStack(spacing: 14) {
             Text("↑↓ Select")
+            Text("↹ Scope")
             Text("↩ Open")
-            Text("⌘↩ Open on GitHub")
+            if current?.webURL != nil { Text("⌘↩ Open on GitHub") }
             Spacer()
             Text("esc Close")
         }
@@ -224,7 +338,24 @@ struct QuickOpenPanel: View {
     }
 
     /// Cancelled and started again by every change of the query, which is what debounces it.
-    private func search(_ text: String) async {
+    private func search(_ input: SearchInput) async {
+        remoteInput = input
+        remote = .idle
+        guard input.scope.searchesGitHub else { return }
+        let text = input.text
+        if let reference = QuickReference(text, currentRepo: store.currentRepositoryName) {
+            remote = .searching
+            do {
+                let local = store.exactMatch(reference)
+                if local.repos.isEmpty && local.items.isEmpty { try await Task.sleep(for: Self.debounce) }
+                let result = try await store.resolveQuickReference(reference)
+                try Task.checkCancellation()
+                remote = .found(result)
+            } catch {
+                if !Task.isCancelled { remote = .failed(error.localizedDescription) }
+            }
+            return
+        }
         guard text.count >= AppStore.shortestSearch else {
             remote = .idle
             return
@@ -267,6 +398,19 @@ private struct QuickRow: View {
 
     var body: some View {
         switch result {
+        case .page(let page):
+            TileRow(title: page.rawValue, subtitle: "PRime", isSelected: isSelected) {
+                Image(systemName: page.symbol).frame(width: 30)
+            } trailing: {
+                EmptyView()
+            }
+        case .code(let location):
+            TileRow(title: location.name,
+                    subtitle: "\(location.repo.fullName) · \(location.path)", isSelected: isSelected) {
+                Image(systemName: location.isDirectory ? "folder" : "doc.text").frame(width: 30)
+            } trailing: {
+                EmptyView()
+            }
         case .repo(let repo):
             TileRow(title: repo.fullName, subtitle: repo.description.isEmpty ? "Repository" : repo.description,
                     isSelected: isSelected) {

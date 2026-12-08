@@ -75,12 +75,23 @@ enum DemoData {
         case .repo(let name):
             open = samplePRs.filter { $0.repo == name }
             past = pastPRs.filter { $0.repo == name }
+        case .repoIssues(let name):
+            open = issues.filter { $0.repo == name }
+            past = name == "octocat/pulse"
+                ? [Self.past(issue(23, "Keep the repository list in sync", name, label: "bug", color: "d73a4a"), .closed)]
+                : []
         }
-        return switch key.state {
+        let items = switch key.state {
         case .open: open
         case .merged: past.filter { $0.state == .merged }
         case .closed: past.filter { $0.state == .closed }
         case .all: (open + past).sorted { $0.updatedAt > $1.updatedAt }
+        }
+        let author = key.filters.author == "@me" ? viewer.login : key.filters.author
+        return items.filter { item in
+            (author.isEmpty || item.author.caseInsensitiveCompare(author) == .orderedSame)
+                && key.filters.assignee.isEmpty
+                && (key.filters.label.isEmpty || item.labels.contains { $0.name.caseInsensitiveCompare(key.filters.label) == .orderedSame })
         }
     }
 

@@ -115,3 +115,60 @@ struct ChangedFileTests {
                 == ["docs", "a.md", "Sources/App/Views", "z.md"])
     }
 }
+
+@MainActor
+struct ReviewNavigationTests {
+    @Test func nextFileSkipsViewedFilesAndWraps() {
+        let model = FilesModel()
+        model.update(files: [file("a"), file("b"), file("c")],
+                     viewed: ["a": .dismissed, "b": .viewed, "c": .unviewed])
+
+        #expect(model.nextUnviewedFile == "c")
+        model.reveal("c")
+        #expect(model.nextUnviewedFile == "a")
+    }
+
+    @Test func nextThreadFollowsFileOrderAndSkipsUnavailableThreads() {
+        let model = FilesModel()
+        model.update(files: [file("a"), file("b")], viewed: nil)
+        let first = ReviewThread(id: "first", path: "a", line: 2, comments: [])
+        let second = ReviewThread(id: "second", path: "a", line: 5, comments: [])
+        let last = ReviewThread(id: "last", path: "b", line: 1, comments: [])
+        let resolved = ReviewThread(id: "resolved", path: "a", line: 1, isResolved: true, comments: [])
+        let outdated = ReviewThread(id: "outdated", path: "a", line: 1, isOutdated: true, comments: [])
+        let unloaded = ReviewThread(id: "unloaded", path: "other", line: 1, comments: [])
+        let threads = [last, second, outdated, first, resolved, unloaded]
+
+        #expect(model.nextUnviewedFile == nil)
+        #expect(model.nextUnresolvedThread(in: threads) == first)
+        model.reveal(first)
+        #expect(model.threadTarget == first)
+        #expect(model.nextUnresolvedThread(in: threads) == second)
+        model.reveal(last)
+        model.finishJump(to: first.id)
+        #expect(model.threadTarget == last)
+        model.finishJump(to: last.id)
+        #expect(model.threadTarget == nil)
+        #expect(model.nextUnresolvedThread(in: threads) == first)
+    }
+
+    private func file(_ name: String) -> ChangedFile {
+        ChangedFile(filename: name, status: "modified", additions: 1, deletions: 0, patch: nil)
+    }
+}
+
+struct RecentContentTests {
+    @Test func evictsTheOldestEntryAfterAnUpdateAndSupportsRemoval() {
+        var cache = RecentContent<String, Int>(capacity: 2)
+        cache.store(1, for: "first")
+        cache.store(2, for: "second")
+        cache.store(3, for: "first")
+        cache.store(4, for: "third")
+
+        #expect(cache["first"] == 3)
+        #expect(cache["second"] == nil)
+        #expect(cache["third"] == 4)
+        cache.remove("first")
+        #expect(cache["first"] == nil)
+    }
+}
