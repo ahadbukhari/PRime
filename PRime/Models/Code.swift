@@ -97,7 +97,7 @@ nonisolated struct CodeListing: Sendable {
 }
 
 /// One file's content.
-nonisolated struct CodeFile: Sendable {
+nonisolated struct CodeFile: Equatable, Sendable {
     var size = 0
     var isBinary = false
     /// GitHub sends only the start of very large files.

@@ -181,7 +181,10 @@ struct SidebarView: View {
         }
         if case .repo(let current) = store.selection, current.id == repo.id {
             ForEach(RepoTab.allCases, id: \.self) { tab in
-                Button { store.repoTab = tab } label: {
+                Button {
+                    store.path = []
+                    store.repoTab = tab
+                } label: {
                     HStack(spacing: 8) {
                         Image(systemName: tab.symbol).frame(width: 16)
                         Text(tab.rawValue)

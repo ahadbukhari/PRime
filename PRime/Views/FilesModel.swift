@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct ReviewPosition {
+    var path: String?
+    var filePages = DetailDepth().filePages
+}
+
 /// What the Files tab remembers while its pull request is open: parsed diffs, what is folded, and the ticks.
 @Observable
 final class FilesModel {
@@ -22,17 +27,58 @@ final class FilesModel {
     /// The file last picked in the tree.
     private(set) var selected: String?
     /// The file whose header was last pinned at the top, to return to when the layout changes.
-    @ObservationIgnored var topFile: String?
+    var topFile: String?
     /// Counts the requests to scroll to the selected file.
     private(set) var scrollRequest = 0
+    /// The destination while its file is being brought on screen and its diff prepared.
+    private(set) var threadTarget: ReviewThread?
+    private var lastThread: ReviewThread?
     /// Paths whose tick is on its way to GitHub.
     private var sending: Set<String> = []
+
+    var currentFile: String? { topFile ?? selected ?? files.first?.filename }
+
+    var nextUnviewedFile: String? {
+        guard let viewed else { return nil }
+        let start = files.firstIndex { $0.filename == currentFile } ?? 0
+        let later = files.dropFirst(start + 1)
+        let earlier = files.prefix(start)
+        return later.first { viewed[$0.filename] != .viewed }?.filename
+            ?? earlier.first { viewed[$0.filename] != .viewed }?.filename
+    }
+
+    func nextUnresolvedThread(in threads: [ReviewThread]) -> ReviewThread? {
+        let order = Dictionary(files.enumerated().map { ($0.element.filename, $0.offset) }, uniquingKeysWith: min)
+        let candidates = threads.filter { !$0.isResolved && !$0.isOutdated && order[$0.path] != nil }
+            .sorted {
+                (order[$0.path] ?? 0, $0.line ?? Int.max, $0.id)
+                    < (order[$1.path] ?? 0, $1.line ?? Int.max, $1.id)
+            }
+        if let lastThread, lastThread.path == currentFile,
+           let index = candidates.firstIndex(where: { $0.id == lastThread.id }) {
+            return candidates.dropFirst(index + 1).first ?? candidates.first
+        }
+        let currentIndex = currentFile.flatMap { order[$0] } ?? 0
+        return candidates.first { (order[$0.path] ?? 0) >= currentIndex } ?? candidates.first
+    }
+
+    func reveal(_ thread: ReviewThread) {
+        reveal(thread.path)
+        threadTarget = thread
+        lastThread = thread
+    }
+
+    func finishJump(to threadID: String) {
+        if threadTarget?.id == threadID { threadTarget = nil }
+    }
 
     var viewedCount: Int { files.count { viewed?[$0.filename] == .viewed } }
 
     func update(files: [ChangedFile], viewed: [String: ViewedState]?) {
         tree = FileTree(files: files)
         self.files = tree.files
+        if let topFile, !self.files.contains(where: { $0.filename == topFile }) { self.topFile = nil }
+        if let selected, !self.files.contains(where: { $0.filename == selected }) { self.selected = nil }
         let patches = Dictionary(files.map { ($0.filename, $0.patch) }) { first, _ in first }
         diffs = diffs.filter { patches[$0.key] == $0.value.patch }
         guard var fresh = viewed else { return }
@@ -71,6 +117,9 @@ final class FilesModel {
 
     func scroll(to path: String) {
         selected = path
+        topFile = path
+        lastThread = nil
+        threadTarget = nil
         scrollRequest += 1
     }
 

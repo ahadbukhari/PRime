@@ -1,11 +1,39 @@
 import Foundation
 
+/// Small, session-only caches for content that can be displayed while GitHub is checked.
+struct RecentContent<Key: Hashable, Value> {
+    let capacity: Int
+    private var values: [Key: Value] = [:]
+    private var order: [Key] = []
+
+    subscript(key: Key) -> Value? { values[key] }
+
+    mutating func store(_ value: Value, for key: Key) {
+        order.removeAll { $0 == key }
+        order.append(key)
+        values[key] = value
+        if order.count > capacity { values.removeValue(forKey: order.removeFirst()) }
+    }
+
+    mutating func remove(_ key: Key) {
+        order.removeAll { $0 == key }
+        values.removeValue(forKey: key)
+    }
+}
+
+nonisolated struct CodeFileContent: Sendable {
+    let file: CodeFile
+    let lines: [String]
+    let colors: [[SyntaxSpan]]
+}
+
 /// What has been read of repositories' code, kept so that going back shows it at once.
 struct CodeBrowser {
     /// The branch picked for a repository, by "owner/name".
     var refs: [String: String] = [:]
     var branches: [String: [Branch]] = [:]
     var folders: [CodeLocation: CodeListing] = [:]
+    var files = RecentContent<CodeLocation, CodeFileContent>(capacity: 16)
 }
 
 extension AppStore {
@@ -53,7 +81,7 @@ extension AppStore {
         #endif
         let session = generation
         var listing = try await service.folder(location)
-        guard session == generation else { return }
+        guard !Task.isCancelled, session == generation else { return }
         // Nothing moved since the last look, so what was read about these files still holds.
         if let known = code.folders[location], known.head == listing.head {
             listing.commits = known.commits
@@ -61,15 +89,7 @@ extension AppStore {
         }
         code.folders[location] = listing
 
-        if listing.readme == nil, let entry = listing.readmeEntry {
-            var file = location
-            file.path = entry.path
-            file.isDirectory = false
-            // A README that can't be read should not hide the files.
-            if let text = try? await service.file(file).text, session == generation {
-                code.folders[location]?.readme = text
-            }
-        }
+        async let readme: Void = loadReadme(for: listing, at: location, session: session)
         let missing = listing.entries.map(\.path).filter { listing.commits[$0] == nil }
         // Capped: a folder of thousands would cost many slow requests.
         let wanted = Array(missing.prefix(200))
@@ -78,8 +98,22 @@ extension AppStore {
             let batch = Array(wanted[start..<min(start + GitHubService.commitBatchSize, wanted.count)])
             // The names are already on screen; without the commits they are still usable.
             guard let commits = try? await service.lastCommits(of: batch, in: location.repo, at: listing.head),
-                  session == generation, code.folders[location]?.head == listing.head else { return }
+                  !Task.isCancelled, session == generation,
+                  code.folders[location]?.head == listing.head else { break }
             code.folders[location]?.commits.merge(commits) { $1 }
+        }
+        await readme
+    }
+
+    private func loadReadme(for listing: CodeListing, at location: CodeLocation, session: Int) async {
+        guard listing.readme == nil, let entry = listing.readmeEntry else { return }
+        var file = location
+        file.path = entry.path
+        file.isDirectory = false
+        if let text = try? await service.file(file).text,
+           !Task.isCancelled, session == generation,
+           code.folders[location]?.head == listing.head {
+            code.folders[location]?.readme = text
         }
     }
 
@@ -88,6 +122,33 @@ extension AppStore {
         if isDemo { return try DemoData.file(location) }
         #endif
         return try await service.file(location)
+    }
+
+    func loadFileContent(_ location: CodeLocation) async throws -> CodeFileContent {
+        let session = generation
+        let file = try await file(location)
+        try Task.checkCancellation()
+        guard session == generation else { throw CancellationError() }
+        let known = code.files[location]
+        if let known, known.file == file {
+            code.files.store(known, for: location)
+            return known
+        }
+
+        let content = await Task.detached {
+            let lines = file.lines
+            return CodeFileContent(file: file, lines: lines,
+                                   colors: SyntaxHighlighter.colors(forFile: lines, path: location.path))
+        }.value
+        try Task.checkCancellation()
+        guard session == generation else { throw CancellationError() }
+        let bytes = max(file.size, file.text?.utf8.count ?? 0, file.image?.count ?? 0)
+        if bytes <= 512_000 {
+            code.files.store(content, for: location)
+        } else {
+            code.files.remove(location)
+        }
+        return content
     }
 
     func loadBranches(of repo: Repo) async {
