@@ -38,6 +38,8 @@ struct SidebarView: View {
                 UpdateIndicator(updater: updater)
                 footer
             }
+            .background(.thickMaterial)
+            .overlay(alignment: .top) { Divider() }
         }
     }
 
@@ -62,7 +64,10 @@ struct SidebarView: View {
     /// Repositories with pull requests open, so a click lists just those.
     @ViewBuilder
     private var pullRequestRepositories: some View {
-        let busy = store.repos.filter { $0.openPRs > 0 && !$0.isArchived }.sorted { $0.openPRs > $1.openPRs }.prefix(8)
+        let busy = store.repos
+            .filter { !$0.isArchived && (isFiltered(to: $0) || store.openPullRequestCount(in: $0) > 0) }
+            .sorted { store.openPullRequestCount(in: $0) > store.openPullRequestCount(in: $1) }
+            .prefix(8)
         if !busy.isEmpty {
             Section("By Repository", isExpanded: $showRepoPullRequests) {
                 ForEach(busy) { repo in
@@ -74,7 +79,10 @@ struct SidebarView: View {
                             IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
                             Text(repo.name).lineLimit(1)
                             Spacer()
-                            Text("\(repo.openPRs)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            let count = store.openPullRequestCount(in: repo)
+                            if count > 0 {
+                                Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                         }
                         .contentShape(.rect)
                     }
@@ -167,9 +175,9 @@ struct SidebarView: View {
         } icon: {
             IconTile(letter: repo.name, color: repo.tileColor, size: Self.tileSize)
         }
-        .badge(repo.openPRs)
+        .badge(store.openPullRequestCount(in: repo))
         .tag(SidebarSelection.repo(repo))
-        .help(repo.openPRs > 0 ? "\(repo.fullName) · \(repo.openPRs) open pull requests" : repo.fullName)
+        .help(repoHelp(repo))
         .contextMenu {
             ForEach(RepoTab.allCases, id: \.self) { tab in
                 Button(tab.rawValue, systemImage: tab.symbol) { open(repo, tab) }
@@ -205,9 +213,14 @@ struct SidebarView: View {
         }
     }
 
+    private func repoHelp(_ repo: Repo) -> String {
+        let count = store.openPullRequestCount(in: repo)
+        return count > 0 ? "\(repo.fullName) · \(counted(count, "open pull request"))" : repo.fullName
+    }
+
     private func count(of tab: RepoTab, in repo: Repo) -> Int? {
         switch tab {
-        case .pullRequests: repo.openPRs
+        case .pullRequests: store.openPullRequestCount(in: repo)
         case .issues: repo.openIssues
         default: nil
         }
