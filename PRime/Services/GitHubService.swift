@@ -64,6 +64,7 @@ actor GitHubService {
     }()
     private(set) var credential = Credential("")
     private let signIn: DeviceSignIn
+    private var credentialRenewed: (@Sendable (Credential) async -> Void)?
     /// The renewal under way, and the token number it is for. A refresh token works only once.
     private var renewal: (number: Int, task: Task<Void, any Error>)?
     /// Goes up with each new token, so that late answers to an old one don't count.
@@ -86,7 +87,8 @@ actor GitHubService {
         setCredential(Credential(token))
     }
 
-    func setCredential(_ credential: Credential) {
+    func setCredential(_ credential: Credential, onRenewed: (@Sendable (Credential) async -> Void)? = nil) {
+        credentialRenewed = onRenewed
         guard credential != self.credential else { return }
         self.credential = credential
         // Limits belong to the account behind the token.
@@ -130,6 +132,7 @@ actor GitHubService {
                 let renewed = try await signIn.renew(refreshToken, session: credential.session)
                 guard number == tokenNumber else { return }
                 credential = renewed
+                await credentialRenewed?(renewed)
             } catch GitHubError.unauthorized where number == tokenNumber {
                 credential.refreshToken = nil
                 throw GitHubError.unauthorized

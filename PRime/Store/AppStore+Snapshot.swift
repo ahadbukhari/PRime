@@ -1,5 +1,11 @@
 import Foundation
 
+nonisolated struct WorkspaceSnapshot: Codable, Sendable {
+    let location: Location
+    let branches: [String: String]
+    let reviews: [String: ReviewPosition]
+}
+
 extension AppStore {
     /// What is on screen now, as it is to be found at the next launch.
     func makeSnapshot() -> Snapshot? {

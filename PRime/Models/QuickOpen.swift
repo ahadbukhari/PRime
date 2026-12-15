@@ -3,6 +3,7 @@ import Foundation
 /// Something the ⌘K panel can jump to.
 nonisolated enum QuickResult: Hashable, Sendable, Identifiable {
     case repo(Repo)
+    case repoSection(Repo, RepoTab)
     case item(WorkItem)
     case page(QuickPage)
     case code(CodeLocation)
@@ -10,6 +11,7 @@ nonisolated enum QuickResult: Hashable, Sendable, Identifiable {
     var id: String {
         switch self {
         case .repo(let repo): "repo:\(repo.fullName.lowercased())"
+        case .repoSection(let repo, let tab): "section:\(repo.id):\(tab.rawValue)"
         case .item(let item): "item:\(item.id)"
         case .page(let page): "page:\(page.rawValue)"
         case .code(let location): "code:\(location.webURL.absoluteString)"
@@ -19,6 +21,14 @@ nonisolated enum QuickResult: Hashable, Sendable, Identifiable {
     var webURL: URL? {
         switch self {
         case .repo(let repo): repo.url
+        case .repoSection(let repo, let tab):
+            switch tab {
+            case .code: repo.url
+            case .pullRequests: repo.url.appending(path: "pulls")
+            case .issues: repo.url.appending(path: "issues")
+            case .actions: repo.url.appending(path: "actions")
+            case .releases: repo.url.appending(path: "releases")
+            }
         case .item(let item): item.url
         case .page: nil
         case .code(let location): location.webURL

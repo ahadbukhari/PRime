@@ -58,6 +58,7 @@ struct ConnectView: View {
     private var steps: some View {
         VStack(alignment: .leading, spacing: 22) {
             Text("Connect to GitHub").font(.system(size: 20, weight: .bold))
+            ConnectionPreference(store: store)
             if !DeviceSignIn.appClientID.isEmpty {
                 BrowserSignInView(store: store)
                 Text("Or connect with a token")
@@ -78,9 +79,7 @@ struct ConnectView: View {
             step(2, "Paste it here") {
                 TokenForm(store: store, focusOnAppear: true)
             }
-            Label("GitHub sign-in lasts until you quit PRime.", systemImage: "lock.fill")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+
         }
         .padding(30)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,6 +99,32 @@ struct ConnectView: View {
         }
     }
 
+}
+
+struct ConnectionPreference: View {
+    let store: AppStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Stay signed in on this Mac", isOn: Binding {
+                store.rememberConnection
+            } set: { remembered in
+                Task { await store.setRememberConnection(remembered) }
+            })
+                .disabled(store.isConnecting)
+            Text("Saves your GitHub credentials in an owner-only file. Other apps running as you can read it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let notice = store.connectionNotice {
+                Text(notice).font(.callout).foregroundStyle(.secondary)
+            }
+            if store.canRetryConnection {
+                Button("Retry Saved Connection") { Task { await store.restoreConnection() } }
+                    .disabled(store.isConnecting)
+            }
+        }
+    }
 }
 
 /// The token field and its Connect button, used when signing in and in Settings.
@@ -133,7 +158,7 @@ struct TokenForm: View {
             .buttonStyle(ActionStyle(prominent: true))
             .disabled(token.isEmpty || store.isConnecting)
             if showsHelp {
-                Text("Use a classic token with the **repo**, **read:org** and **project** scopes. You’ll need to sign in again after quitting PRime.")
+                Text("Use a classic token with the **repo**, **read:org** and **project** scopes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

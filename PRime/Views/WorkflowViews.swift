@@ -112,7 +112,7 @@ struct RunListColumn: View {
             }
         }
         .task(id: visible.first?.id) {
-            if store.selected == nil, let first = visible.groupedByRepo(\.repo).first?.items.first {
+            if store.selected == nil, store.path.isEmpty, let first = visible.groupedByRepo(\.repo).first?.items.first {
                 store.selected = .run(first)
             }
         }
