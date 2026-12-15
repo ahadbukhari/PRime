@@ -1,8 +1,9 @@
 import SwiftUI
 
-struct ReviewPosition {
+nonisolated struct ReviewPosition: Codable, Equatable, Sendable {
     var path: String?
     var filePages = DetailDepth().filePages
+    var showsFiles = false
 }
 
 /// What the Files tab remembers while its pull request is open: parsed diffs, what is folded, and the ticks.

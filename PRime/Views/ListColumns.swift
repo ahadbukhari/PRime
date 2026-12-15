@@ -303,7 +303,7 @@ struct ItemListColumn: View {
             // Leaving a merged or closed list resets the filter; the list on its way out must not pick a row.
             let own: SidebarSelection = filter.map { .pullRequests($0) } ?? .issues
             guard store.selection == own else { return }
-            if store.selected == nil, let first = firstShown { store.selected = .item(first) }
+            if store.selected == nil, store.path.isEmpty, let first = firstShown { store.selected = .item(first) }
         }
         // Reloads with each refresh, so a pull request merged just now shows up.
         .task(id: HistoryTrigger(key: historyKey, updated: store.lastUpdated)) {
@@ -501,7 +501,7 @@ struct RepoListColumn: View {
             }
         }
         .task(id: visible.first?.id) {
-            if store.selected == nil, let first = visible.first { store.selected = .repo(first) }
+            if store.selected == nil, store.path.isEmpty, let first = visible.first { store.selected = .repo(first) }
         }
     }
 

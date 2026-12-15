@@ -30,7 +30,7 @@ struct DeviceSignInTests {
         #expect(code.userCode == "ABCD-1234")
         let request = try #require(stub.requests.first)
         #expect(request.url.absoluteString == "https://github.com/login/device/code")
-        #expect(request.json as? [String: String] == ["client_id": "client", "scope": "repo read:org project"])
+        #expect(request.json as? [String: String] == ["client_id": "client", "scope": "repo read:org project offline_access"])
         #expect(request.header("Authorization") == nil)
     }
 
@@ -119,5 +119,25 @@ struct DeviceSignInTests {
                                      deviceCode: "d", interval: 5, expires: .distantPast)
         await #expect(throws: GitHubError.self) { try await flow(stub).token(for: code) }
         #expect(stub.requests.isEmpty)
+    }
+}
+
+struct RememberedConnectionTests {
+    @Test func preservesRenewedCredentialsWithPrivatePermissionsAndRemovesThemOnSignOut() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let connection = RememberedConnection(directory: directory)
+        let initial = Credential("first", refreshToken: "refresh", session: "session")
+        let renewed = Credential("second", refreshToken: "rotated", session: "session")
+        #expect(try connection.load() == nil)
+        try connection.save(initial)
+        #expect(try connection.load() == initial)
+        try connection.save(renewed)
+        #expect(try RememberedConnection(directory: directory).load() == renewed)
+        let file = directory.appending(path: "github-session.json")
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(permissions == 0o600)
+        try connection.clear()
+        #expect(try connection.load() == nil)
     }
 }

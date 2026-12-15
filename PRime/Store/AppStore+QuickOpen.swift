@@ -101,6 +101,17 @@ extension AppStore {
         }.map(QuickResult.page)
     }
 
+    func quickRepositorySections(_ query: String) -> [QuickResult] {
+        guard let name = currentRepositoryName,
+              let repo = loadedRepos.first(where: { $0.fullName.caseInsensitiveCompare(name) == .orderedSame })
+        else { return [] }
+
+        let words = QuickMatch.words(query)
+        return RepoTab.allCases.filter { tab in
+            words.allSatisfy { tab.rawValue.lowercased().contains($0) }
+        }.map { .repoSection(repo, $0) }
+    }
+
     func quickFiles(_ query: String) -> [QuickResult] {
         let words = QuickMatch.words(query)
         guard !words.isEmpty else { return [] }
@@ -194,6 +205,10 @@ extension AppStore {
         case .code(let location):
             repoTab = .code
             browse(location)
+        case .repoSection(let repo, let tab):
+            selection = .repo(repo)
+            path = []
+            repoTab = tab
         case .repo(let repo):
             if !repos.contains(where: { $0.fullName == repo.fullName }) { quickOpen.seenRepos[repo.fullName] = repo }
             if case .repo(let current) = selection, current.id == repo.id {

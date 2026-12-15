@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-enum SidebarSelection: Hashable {
+nonisolated enum SidebarSelection: Hashable, Codable, Sendable {
     case overview
     case notifications
     case pullRequests(PRFilter)
@@ -31,7 +31,7 @@ enum SidebarSelection: Hashable {
     }
 }
 
-enum RunFilter: String, CaseIterable {
+nonisolated enum RunFilter: String, CaseIterable, Codable, Sendable {
     case all = "All Runs"
     case failed = "Failed"
     case active = "In Progress"
@@ -45,7 +45,7 @@ enum RunFilter: String, CaseIterable {
     }
 }
 
-enum RepoTab: String, CaseIterable {
+nonisolated enum RepoTab: String, CaseIterable, Codable, Sendable {
     case code = "Code"
     case pullRequests = "Pull Requests"
     case issues = "Issues"
@@ -53,7 +53,7 @@ enum RepoTab: String, CaseIterable {
     case releases = "Releases"
 }
 
-enum Route: Hashable {
+nonisolated enum Route: Hashable, Codable, Sendable {
     case item(WorkItem)
     case repo(Repo)
     case run(WorkflowRun)
@@ -130,10 +130,13 @@ final class AppStore {
     private(set) var isSignedIn = false
     /// True until it is known whether there is a saved token, so the sign-in screen never flashes by.
     private(set) var isStarting = true
-    /// Set only when finding that out takes long enough to need a screen of its own.
-    /// Why a saved token couldn't be read, if it couldn't.
     private(set) var isLoading = false
     private(set) var isConnecting = false
+    private(set) var rememberConnection = false
+    private var connectionIsRemembered = false
+    private(set) var connectionNotice: String?
+    private(set) var canRetryConnection = false
+    private let rememberedConnection = RememberedConnection()
     private(set) var lastUpdated: Date?
     var errorMessage: String?
     /// Where GitHub's rate limits stand.
@@ -190,9 +193,44 @@ final class AppStore {
         guard !started else { return }
         started = true
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--demo") { loadDemo() }
+        if ProcessInfo.processInfo.arguments.contains("--demo") {
+            loadDemo()
+            isStarting = false
+            return
+        }
         #endif
+        await restoreConnection()
         isStarting = false
+    }
+
+    func restoreConnection() async {
+        guard !isConnecting, !isSignedIn else { return }
+        isConnecting = true
+        defer { isConnecting = false }
+        let session = generation
+        connectionNotice = nil
+        canRetryConnection = false
+        do {
+            guard let saved = try rememberedConnection.load() else { return }
+            rememberConnection = true
+            await installCredential(saved, remembered: true, session: session)
+            let user = try await service.viewer()
+            guard generation == session else { return }
+            await finishConnection(saved, user: user, session: session)
+        } catch GitHubError.unauthorized {
+            guard generation == session else { return }
+            await service.setToken("")
+            clearRememberedConnection()
+            cache.clearWorkspace()
+            if connectionNotice == nil {
+                connectionNotice = "GitHub no longer accepts the saved connection. Sign in again."
+            }
+        } catch {
+            guard generation == session else { return }
+            await service.setToken("")
+            connectionNotice = "Couldn’t restore the saved GitHub connection. Try again or sign in."
+            canRetryConnection = true
+        }
     }
 
     /// Validates the token against GitHub before using it for this app session.
@@ -209,6 +247,7 @@ final class AppStore {
         guard !isConnecting else { return "A sign-in is already in progress." }
         isConnecting = true
         let session = generation
+        let remembered = rememberConnection
         defer { isConnecting = false }
         let candidate = GitHubService()
         await candidate.setCredential(credential)
@@ -218,32 +257,114 @@ final class AppStore {
             guard session == generation else { return "Sign-in was cancelled." }
             reset()
             let connectedSession = generation
-            let owner = SnapshotCache.owner(of: validated.cacheKey)
-            let snapshot = await cache.load(owner: owner)
+            connectionNotice = nil
+            canRetryConnection = false
+            if remembered {
+                saveRememberedConnection(validated)
+            } else {
+                clearRememberedConnection()
+                cache.clearWorkspace()
+            }
+            await installCredential(validated, remembered: remembered, session: connectedSession)
+            await finishConnection(validated, user: user, session: connectedSession)
             guard connectedSession == generation else { return "Sign-in was cancelled." }
-            await service.setCredential(validated)
-            guard connectedSession == generation else { return "Sign-in was cancelled." }
-            cacheOwner = owner
-            if let snapshot { restore(snapshot) }
-            viewer = user
-            isSignedIn = true
-            NotificationManager.requestPermission()
-            startPolling()
             return nil
         } catch {
             return error.localizedDescription
         }
     }
 
+    private func finishConnection(_ credential: Credential, user: Viewer, session: Int) async {
+        let owner = SnapshotCache.owner(of: credential.cacheKey)
+        let snapshot = await cache.load(owner: owner)
+        let workspace = connectionIsRemembered ? await cache.loadWorkspace(owner: owner) : nil
+        guard session == generation else { return }
+        cacheOwner = owner
+        if let snapshot { restore(snapshot) }
+        if let workspace, connectionIsRemembered {
+            code.refs = workspace.branches
+            reviewPositions = workspace.reviews
+            show(workspace.location)
+        }
+        viewer = user
+        viewerIsRestored = false
+        isSignedIn = true
+        saveWorkspace()
+        NotificationManager.requestPermission()
+        startPolling()
+    }
+
+    private func installCredential(_ credential: Credential, remembered: Bool, session: Int) async {
+        connectionIsRemembered = remembered
+        await service.setCredential(credential) { [weak self] renewed in
+            await self?.persistRenewedCredential(renewed, session: session)
+        }
+    }
+
+    func dismissConnectionNotice() {
+        connectionNotice = nil
+    }
+
+    func setRememberConnection(_ remembered: Bool) async {
+        rememberConnection = remembered
+        if !remembered {
+            connectionIsRemembered = false
+            canRetryConnection = false
+            connectionNotice = nil
+            clearRememberedConnection()
+            cache.clearWorkspace()
+            return
+        }
+        guard isSignedIn, !isDemo else { return }
+        connectionIsRemembered = true
+        connectionNotice = nil
+        let session = generation
+        let credential = await service.credential
+        persistRenewedCredential(credential, session: session)
+        if session == generation { saveWorkspace() }
+    }
+
+    func saveWorkspace() {
+        guard isSignedIn, !isDemo, connectionIsRemembered, let cacheOwner else { return }
+        cache.saveWorkspace(WorkspaceSnapshot(location: location, branches: code.refs, reviews: reviewPositions),
+                            owner: cacheOwner)
+    }
+
+    private func persistRenewedCredential(_ credential: Credential, session: Int) {
+        guard generation == session, connectionIsRemembered else { return }
+        saveRememberedConnection(credential)
+    }
+
+    private func saveRememberedConnection(_ credential: Credential) {
+        do {
+            try rememberedConnection.save(credential)
+        } catch {
+            connectionNotice = "Couldn’t save the GitHub connection on this Mac."
+        }
+    }
+
+    private func clearRememberedConnection() {
+        do {
+            try rememberedConnection.clear()
+        } catch {
+            connectionNotice = "Couldn’t remove the saved GitHub connection from this Mac."
+        }
+    }
+
     func signOut() {
         forgetReviewDrafts()
         reset()
+        connectionNotice = nil
+        canRetryConnection = false
+        rememberConnection = false
+        clearRememberedConnection()
         cache.clear()
         Task { await service.setToken("") }
     }
 
     private func reset() {
         generation += 1
+        connectionIsRemembered = false
         pollingTask?.cancel()
         activityTask?.cancel()
         activityTask = nil
@@ -390,6 +511,11 @@ final class AppStore {
             guard session == generation else { return true }
             lastUpdated = .now
             errorMessage = nil
+        } catch GitHubError.unauthorized {
+            if session == generation {
+                signOut()
+                if connectionNotice == nil { connectionNotice = "Your GitHub connection expired. Sign in again." }
+            }
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch is RateLimit {

@@ -15,7 +15,9 @@ struct RootView: View {
 
     var body: some View {
         if store.isStarting {
-            Theme.canvas
+            ProgressView("Restoring GitHub connection…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.canvas)
         } else {
             content
         }
@@ -59,7 +61,9 @@ struct RootView: View {
             .onChange(of: store.location) { old, new in
                 store.navigation.record(from: old, to: new)
                 store.recordQuickVisit()
+                store.saveWorkspace()
             }
+            .onChange(of: store.code.refs) { store.saveWorkspace() }
             .onChange(of: store.isDetailExpanded) { _, expanded in
                 if expanded {
                     (columnsBeforeExpanding, sidebarFolded) = (columns, !(columns == .detailOnly))
@@ -145,6 +149,10 @@ struct RootView: View {
                 .help("Forward (⌘])")
         }
         if listReachesTop { ToolbarSpacer(.fixed, placement: .primaryAction) }
+        ToolbarItem(placement: .primaryAction) {
+            Button("Search and Navigate", systemImage: "magnifyingglass") { store.toggleQuickOpen() }
+                .help("Search and navigate (⌘P)")
+        }
         ToolbarItem(placement: .primaryAction) {
             Button {
                 Task { await store.refresh() }
@@ -278,12 +286,15 @@ struct RootView: View {
 
     @ViewBuilder
     private var errorBar: some View {
-        if let error = store.errorMessage {
+        if let error = store.connectionNotice ?? store.errorMessage {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(error).font(.callout).lineLimit(3)
                 Spacer()
-                Button("Dismiss") { store.errorMessage = nil }
+                Button("Dismiss") {
+                    if store.connectionNotice != nil { store.dismissConnectionNotice() }
+                    else { store.errorMessage = nil }
+                }
             }
             .padding(10)
             .background(.orange.opacity(0.1))

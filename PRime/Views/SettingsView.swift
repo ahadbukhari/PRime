@@ -169,6 +169,7 @@ private struct AccountSettings: View {
                 .padding(14)
             }
         }
+        ConnectionPreference(store: store).padding(14)
         if !DeviceSignIn.appClientID.isEmpty {
             SettingsSection(title: store.isSignedIn ? "Sign in again" : "Sign in") {
                 BrowserSignInView(store: store).padding(14)

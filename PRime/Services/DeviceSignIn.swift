@@ -2,7 +2,7 @@ import Foundation
 
 /// What PRime signs its requests with. A pasted token is only the access token. Browser sign-in may also
 /// give a token that runs out after some hours, with a second one that renews it.
-nonisolated struct Credential: Sendable, Equatable {
+nonisolated struct Credential: Codable, Sendable, Equatable {
     var accessToken: String
     var refreshToken: String?
     var expires: Date?
@@ -33,7 +33,7 @@ nonisolated struct DeviceSignIn: Sendable {
     /// The client ID of the OAuth app that PRime signs in as, with device flow enabled. It is not a secret.
     /// While this is empty, browser sign-in isn't offered.
     static let appClientID = "Ov23li3KAnD1KXbgUnkX"
-    static let scopes = "repo read:org project"
+    static let scopes = "repo read:org project offline_access"
 
     let clientID: String
     let session: URLSession

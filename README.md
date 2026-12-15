@@ -105,7 +105,7 @@ PRime uses a [classic personal access token](https://github.com/settings/tokens/
 | `read:org` | Organization repositories and projects |
 | `project` | Projects boards |
 
-PRime keeps the token in memory until you quit or sign out and sends it only to `api.github.com`. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are sent unchanged.
+PRime keeps your GitHub credentials in memory by default. Enable **Stay signed in on this Mac** to restore the connection after relaunch. PRime stores the credentials in an owner-only file in Application Support without using the Keychain. Other processes running as your Mac user can read the file. Sign out to remove it. A remembered connection also reopens your last workspace, including the selected repository section, branch, file, or pull request review position. PRime makes no assumption about a token's length or format, so GitHub's longer [stateless installation tokens](https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/) are sent unchanged.
 
 The last loaded lists and inbox, including titles and descriptions from private repositories, are saved in `~/Library/Caches` in a file only your user can read. It never holds the token, is shown only with the token it was read with, and is deleted when you sign out or connect another token.
 
@@ -117,7 +117,7 @@ PRime can also sign in through the browser with GitHub's device flow: it shows a
 2. On the app's page, turn on **Enable Device Flow**.
 3. Put its client ID in `appClientID` in [DeviceSignIn.swift](PRime/Services/DeviceSignIn.swift). The ID is public; don't add a client secret.
 
-It asks for the same scopes as above, and keeps the resulting credentials in memory for the current session. If the OAuth app issues tokens that expire (GitHub's default for new apps), PRime keeps the refresh token too and renews the access token by itself.
+It asks for the same scopes as above and uses the same **Stay signed in on this Mac** option. If the OAuth app issues tokens that expire (GitHub's default for new apps), PRime keeps the refresh token too and renews the access token by itself.
 
 ## Demo mode
 

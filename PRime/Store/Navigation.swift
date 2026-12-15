@@ -37,11 +37,13 @@ extension SidebarSelection {
 }
 
 /// Where the main window is.
-struct Location: Equatable {
+nonisolated struct Location: Equatable, Codable, Sendable {
     var selection: SidebarSelection
     var selected: Route?
     var path: [Route] = []
     var repoTab = RepoTab.code
+    var prState = PRState.open
+    var prRepo: String?
 }
 
 /// Back and forward, as in a browser.
@@ -58,7 +60,8 @@ struct NavigationHistory {
         }
         // A list picking its first row is part of arriving, not a step of its own.
         if old.selection == new.selection && old.selected == nil && new.selected != nil
-            && old.path.isEmpty && new.path.isEmpty { return }
+            && old.path.isEmpty && new.path.isEmpty && old.repoTab == new.repoTab
+            && old.prState == new.prState && old.prRepo == new.prRepo { return }
         back.append(old)
         if back.count > 50 { back.removeFirst() }
         forward = []
@@ -81,7 +84,8 @@ struct NavigationHistory {
 
 extension AppStore {
     var location: Location {
-        Location(selection: selection, selected: selected, path: path, repoTab: repoTab)
+        Location(selection: selection, selected: selected, path: path, repoTab: repoTab,
+                 prState: prState, prRepo: prRepo)
     }
 
     var canGoBack: Bool { !navigation.back.isEmpty || !path.isEmpty }
@@ -100,9 +104,11 @@ extension AppStore {
         if let target = navigation.goForward(from: location) { show(target) }
     }
 
-    private func show(_ target: Location) {
+    func show(_ target: Location) {
         // Order matters: changing the selection clears the row, and changing the row clears the path.
         selection = target.selection
+        prState = target.prState
+        prRepo = target.prRepo
         selected = target.selected
         path = target.path
         repoTab = target.repoTab

@@ -71,8 +71,10 @@ struct QuickOpenPanel: View {
                                                   results: files)]
         }
         if input.scope == .pages {
-            let pages = store.quickPages(input.text)
-            return pages.isEmpty ? [] : [Section(title: "Go To", results: pages)]
+            return [
+                Section(title: "Current Repository", results: store.quickRepositorySections(input.text)),
+                Section(title: "Go To", results: store.quickPages(input.text))
+            ].filter { !$0.results.isEmpty }
         }
         let reference = QuickReference(text, currentRepo: store.currentRepositoryName)
         let exact = reference.map(store.exactMatch)
@@ -408,6 +410,12 @@ private struct QuickRow: View {
             TileRow(title: location.name,
                     subtitle: "\(location.repo.fullName) · \(location.path)", isSelected: isSelected) {
                 Image(systemName: location.isDirectory ? "folder" : "doc.text").frame(width: 30)
+            } trailing: {
+                EmptyView()
+            }
+        case .repoSection(let repo, let tab):
+            TileRow(title: tab.rawValue, subtitle: repo.fullName, isSelected: isSelected) {
+                Image(systemName: tab.symbol).frame(width: 30)
             } trailing: {
                 EmptyView()
             }
