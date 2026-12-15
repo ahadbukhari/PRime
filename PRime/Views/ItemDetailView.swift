@@ -175,7 +175,14 @@ struct ItemDetailView: View {
             }
         }
         .task { await openDetail() }
-        .onChange(of: tab) { if tab == 0 { store.isDetailExpanded = false } }
+        .onChange(of: tab) {
+            if tab == 0 { store.isDetailExpanded = false }
+            guard item.kind == .pullRequest else { return }
+            var position = store.reviewPositions[item.id] ?? ReviewPosition()
+            position.showsFiles = tab == 1
+            store.reviewPositions[item.id] = position
+            store.saveWorkspace()
+        }
         .onDisappear { store.isDetailExpanded = false }
     }
 
@@ -572,14 +579,16 @@ struct ItemDetailView: View {
         let id = item.id
         let session = store.generation
         let position = store.reviewPositions[id]
-        if let position, position.path != nil { depth.filePages = position.filePages }
+        if let position, position.showsFiles {
+            depth.filePages = min(max(position.filePages, DetailDepth().filePages), DetailDepth.maxFilePages)
+        }
 
         let started = ContinuousClock.now
         var resumed = false
         if detail == nil, let cached = store.pullRequestDetails[id] {
             apply(cached)
             showingCachedDetail = true
-            resumed = resumeReview(at: position?.path)
+            resumed = resumeReview(position)
             if !store.isDemo {
                 Self.logOpen("cached details applied", since: started, filePages: depth.filePages)
             }
@@ -590,15 +599,17 @@ struct ItemDetailView: View {
             Self.logOpen(position == nil ? "first open refreshed" : "repeat open refreshed",
                          since: started, filePages: depth.filePages)
         }
-        if !resumed, !resumeReview(at: position?.path) {
+        if !resumed, !resumeReview(position), store.reviewPositions[id] == nil {
             store.reviewPositions[id] = ReviewPosition()
         }
     }
 
-    private func resumeReview(at path: String?) -> Bool {
-        guard let path, let file = files.files.first(where: { $0.filename == path })
-            ?? files.files.first(where: { $0.previous_filename == path }) else { return false }
-        files.reveal(file.filename)
+    private func resumeReview(_ position: ReviewPosition?) -> Bool {
+        guard position?.showsFiles == true else { return false }
+        if let path = position?.path, let file = files.files.first(where: { $0.filename == path })
+            ?? files.files.first(where: { $0.previous_filename == path }) {
+            files.reveal(file.filename)
+        }
         tab = 1
         return true
     }

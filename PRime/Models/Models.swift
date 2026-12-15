@@ -128,7 +128,7 @@ nonisolated enum PRFilter: String, CaseIterable, Identifiable, Sendable, Codable
 }
 
 /// Which pull requests a list shows.
-nonisolated enum PRState: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum PRState: String, CaseIterable, Identifiable, Codable, Sendable {
     case open = "Open"
     case merged = "Merged"
     case closed = "Closed"

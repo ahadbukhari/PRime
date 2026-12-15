@@ -3,7 +3,7 @@ import Foundation
 // A repository's folders and files, as browsed on the Code tab.
 
 /// A folder or file of a repository on one branch.
-nonisolated struct CodeLocation: Hashable, Sendable {
+nonisolated struct CodeLocation: Hashable, Codable, Sendable {
     let repo: Repo
     /// A branch name, or "HEAD" when the default branch isn't known.
     var ref: String

@@ -101,7 +101,10 @@ struct FilesView: View {
 
     private func savePosition() {
         guard let path = model.currentFile else { return }
-        review.store.reviewPositions[item.id] = ReviewPosition(path: path, filePages: filePages)
+        let position = ReviewPosition(path: path, filePages: filePages, showsFiles: true)
+        guard review.store.reviewPositions[item.id] != position else { return }
+        review.store.reviewPositions[item.id] = position
+        review.store.saveWorkspace()
     }
 
     private var controls: some View {

@@ -54,6 +54,14 @@ nonisolated struct SnapshotCache: Sendable {
         let snapshot: Snapshot
     }
 
+    private struct WorkspaceFile: Codable {
+        let version: Int
+        let owner: Data
+        let workspace: WorkspaceSnapshot
+    }
+
+    private var workspaceFile: URL { file.deletingLastPathComponent().appending(path: "workspace.json") }
+
     let file: URL
     /// Shared, so that quitting can wait for it without knowing who wrote.
     private static let queue = DispatchQueue(label: "PRime.snapshot", qos: .userInitiated)
@@ -85,22 +93,51 @@ nonisolated struct SnapshotCache: Sendable {
     }
 
     func save(_ snapshot: Snapshot, owner: Data) {
+        write(File(version: Self.version, owner: owner, snapshot: snapshot), to: file)
+    }
+
+    func loadWorkspace(owner: Data) async -> WorkspaceSnapshot? {
+        await withCheckedContinuation { continuation in
+            Self.queue.async {
+                guard let data = try? Data(contentsOf: workspaceFile) else {
+                    return continuation.resume(returning: nil)
+                }
+                guard let stored = try? JSONDecoder().decode(WorkspaceFile.self, from: data),
+                      stored.version == Self.version, stored.owner == owner else {
+                    try? FileManager.default.removeItem(at: workspaceFile)
+                    return continuation.resume(returning: nil)
+                }
+                continuation.resume(returning: stored.workspace)
+            }
+        }
+    }
+
+    func saveWorkspace(_ workspace: WorkspaceSnapshot, owner: Data) {
+        write(WorkspaceFile(version: Self.version, owner: owner, workspace: workspace), to: workspaceFile)
+    }
+
+    private func write(_ entry: some Encodable & Sendable, to target: URL) {
         Self.queue.async {
-            guard let data = try? JSONEncoder().encode(File(version: Self.version, owner: owner, snapshot: snapshot))
-            else { return }
+            guard let data = try? JSONEncoder().encode(entry) else { return }
             let files = FileManager.default
-            let directory = file.deletingLastPathComponent()
-            // It names private repositories, so only this user may look.
+            let directory = target.deletingLastPathComponent()
             try? files.createDirectory(at: directory, withIntermediateDirectories: true)
             try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            guard (try? data.write(to: file, options: .atomic)) != nil else { return }
-            try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            guard (try? data.write(to: target, options: .atomic)) != nil else { return }
+            try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
         }
+    }
+
+    func clearWorkspace() {
+        Self.queue.sync { try? FileManager.default.removeItem(at: workspaceFile) }
     }
 
     /// Gone by the time this returns.
     func clear() {
-        Self.queue.sync { try? FileManager.default.removeItem(at: file) }
+        Self.queue.sync {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: workspaceFile)
+        }
     }
 
     /// Waits for writes still on their way, before the app quits.
