@@ -78,6 +78,11 @@ enum Kind {
         item: WorkItem,
         title: Line,
     },
+    Collaborator {
+        repo: String,
+        login: Line,
+        permission: &'static str,
+    },
     Review {
         item: WorkItem,
         verdict: Verdict,
@@ -636,6 +641,25 @@ impl Main {
         self.show_sheet(Kind::Rename { item, title }, Vec::new(), cx);
     }
 
+    pub(super) fn open_collaborator(
+        &mut self,
+        repo: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let login = line("GitHub username", "", window, cx);
+        login.update(cx, |f, cx| f.focus(window, cx));
+        self.show_sheet(
+            Kind::Collaborator {
+                repo,
+                login,
+                permission: "push",
+            },
+            Vec::new(),
+            cx,
+        );
+    }
+
     pub(super) fn open_review(
         &mut self,
         item: WorkItem,
@@ -878,6 +902,25 @@ impl Main {
                     "Title changed.",
                     move |c| c.set_title(&item, &title),
                     move |this, cx| this.load_detail(&id, true, cx),
+                );
+            }
+            Kind::Collaborator {
+                repo,
+                login,
+                permission,
+            } => {
+                let (repo, permission) = (repo.clone(), *permission);
+                let login = value(login, cx).trim_start_matches('@').to_string();
+                // It goes into the address, so nothing but what a username can hold.
+                if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                {
+                    return self.sheet_failed("Type a GitHub username, not a name or an email.");
+                }
+                self.write(
+                    cx,
+                    "Done. They get an invitation to accept, unless they already had access.",
+                    move |c| c.add_collaborator(&repo, &login, permission),
+                    |_, _| {},
                 );
             }
             Kind::Review {
@@ -1413,6 +1456,41 @@ impl Main {
                     ManagedList::Labels => "Labels",
                 };
                 (name.into(), "Save".into())
+            }
+            Kind::Collaborator {
+                repo,
+                login,
+                permission,
+            } => {
+                rows.push(muted(repo.clone()).into_any_element());
+                rows.push(Input::new(login).into_any_element());
+                let owner = repo.split_once('/').map_or("", |p| p.0);
+                // A personal repository has one level of access; only organisations choose.
+                if self.store.viewer.as_ref().is_some_and(|v| v.login == owner) {
+                    rows.push(faint("They will be able to read and push.").into_any_element());
+                } else {
+                    let picker = self.segments(
+                        "permission",
+                        &[
+                            ("pull", "Read"),
+                            ("triage", "Triage"),
+                            ("push", "Write"),
+                            ("maintain", "Maintain"),
+                            ("admin", "Admin"),
+                        ],
+                        *permission,
+                        cx,
+                        move |this, picked, _, _| {
+                            if let Some(Kind::Collaborator { permission, .. }) =
+                                this.sheet_kind(serial)
+                            {
+                                *permission = picked;
+                            }
+                        },
+                    );
+                    rows.push(div().flex().child(picker).into_any_element());
+                }
+                ("Add collaborator".into(), "Add".into())
             }
             Kind::Rename { title, .. } => {
                 rows.push(Input::new(title).into_any_element());

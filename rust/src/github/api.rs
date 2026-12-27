@@ -266,6 +266,19 @@ impl Client {
             .map(drop)
     }
 
+    /// Invites someone to a repository, or changes what they may do there.
+    pub fn add_collaborator(&self, repo: &str, login: &str, permission: &str) -> Result<()> {
+        let request = Request::new("PUT", format!("/repos/{repo}/collaborators/{login}"))
+            .body(json!({ "permission": permission }));
+        // GitHub answers "Not Found" both for an unknown name and for not being an admin.
+        self.send(request).map(drop).map_err(|error| match error {
+            Error::Api(message) if message == "Not Found" => api_error(format!(
+                "GitHub has no user named {login}, or you are not an admin of {repo}."
+            )),
+            other => other,
+        })
+    }
+
     pub fn merge_message(&self, item: &WorkItem, method: MergeMethod) -> Result<(String, String)> {
         let data = self.graphql(
             queries::MERGE_MESSAGE,

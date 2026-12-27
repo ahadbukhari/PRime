@@ -70,6 +70,13 @@ impl Main {
             cx,
             move |_, _, cx| cx.open_url(&url),
         );
+        let invited = name.to_string();
+        let invite = self.button(
+            "repo-invite",
+            Btn::new("Add Collaborator").icon("user"),
+            cx,
+            move |this, window, cx| this.open_collaborator(invited.clone(), window, cx),
+        );
         let header = div()
             .flex()
             .flex_col()
@@ -87,6 +94,7 @@ impl Main {
                     .child(div().flex_1().min_w_0().child(title(name)))
                     .when(repo.private, |d| d.child(chip("Private", None)))
                     .when(repo.archived, |d| d.child(chip("Archived", Some(t.amber))))
+                    .child(invite)
                     .child(open),
             )
             .when(!repo.description.is_empty(), |d| {
