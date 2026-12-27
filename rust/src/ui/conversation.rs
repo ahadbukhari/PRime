@@ -745,9 +745,6 @@ impl Main {
             };
             rows.push(row);
         }
-        if detail.item.kind == ItemKind::PullRequest {
-            rows.push(self.merge_box(detail, cx));
-        }
         rows.push(self.composer(detail, cx));
         div()
             .id("conversation")

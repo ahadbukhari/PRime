@@ -60,36 +60,37 @@ impl Main {
     }
 
     /// Reviewers, assignees or labels, with the button that changes them.
-    /// Checks, what stands in the way, and the buttons that merge or move a pull request on.
-    pub(super) fn merge_box(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> AnyElement {
-        let t = th();
+    /// What stands in the way of an open pull request, and the buttons that merge or move it on.
+    /// It sits above the tabs, in reach without scrolling. The header says when one is over.
+    pub(super) fn merge_box(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Option<Div> {
         let item = detail.item.clone();
-        let management = detail.management.clone();
-        let mut card = panel();
-        if item.state != ItemState::Open {
-            let text = if item.state == ItemState::Merged {
-                "This pull request has been merged."
-            } else {
-                "This pull request is closed."
-            };
-            return card.child(muted(text)).into_any_element();
+        if item.kind != ItemKind::PullRequest || item.state != ItemState::Open {
+            return None;
         }
+        let management = detail.management.clone();
+        let mut card = panel()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .px(px(12.))
+            .py(px(8.));
         let blocked = match item.mergeable.as_str() {
             "CONFLICTING" => Some("This branch has conflicts that must be resolved."),
             _ if item.is_draft => Some("This pull request is still a draft."),
             _ => None,
         };
-        card = card.child(muted(blocked.unwrap_or(match item.review {
+        let standing = blocked.unwrap_or(match item.review {
             ReviewStatus::ChangesRequested => "Changes were requested.",
             ReviewStatus::ReviewRequired => "A review is required.",
             ReviewStatus::Approved => "These changes were approved.",
             ReviewStatus::None => "This branch can be merged.",
-        })));
+        });
+        card = card.child(muted(standing).flex_1().min_w(px(180.)));
         if let Some((method, by)) = &management.auto_merge {
             let by = by.as_ref().map(|b| format!(" by {b}")).unwrap_or_default();
             card = card.child(chip(
                 format!("Auto-merge ({}) enabled{by}", method.raw()),
-                Some(t.blue),
+                Some(th().blue),
             ));
         }
         let mut actions = div().flex().flex_wrap().gap(px(8.));
@@ -167,7 +168,7 @@ impl Main {
                 move |this, window, cx| this.open_merge(subject.clone(), true, window, cx),
             ));
         }
-        card.child(actions).into_any_element()
+        Some(card.child(actions))
     }
 
     fn item_page(
@@ -327,6 +328,7 @@ impl Main {
                 })
                 .into_any_element();
         };
+        let merge = self.merge_box(&detail, cx);
         let review = self.review_bar(&detail, cx);
         let is_pr = detail.item.kind == ItemKind::PullRequest;
         let tab = if is_pr {
@@ -365,6 +367,7 @@ impl Main {
                     .gap(px(8.))
                     .px(px(14.))
                     .py(px(8.))
+                    .children(merge)
                     .children(review)
                     .children(tabs.map(|tabs| div().flex().child(tabs))),
             )
