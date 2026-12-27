@@ -93,6 +93,8 @@ pub struct DiffPane {
     /// The thread a reply is being written to.
     pub reply_to: Option<String>,
     pub preview: bool,
+    /// The pending comment being rewritten, by its place in the draft.
+    editing: Option<usize>,
     collapsed: HashSet<String>,
     loaded: HashSet<String>,
     limits: HashMap<String, usize>,
@@ -111,6 +113,7 @@ impl Default for DiffPane {
             range: None,
             reply_to: None,
             preview: false,
+            editing: None,
             collapsed: HashSet::new(),
             loaded: HashSet::new(),
             limits: HashMap::new(),
@@ -130,6 +133,7 @@ impl DiffPane {
         self.range = None;
         self.reply_to = None;
         self.preview = false;
+        self.editing = None;
     }
 
     /// A fresh read of the pull request: patches taken apart before are out of date.
@@ -390,6 +394,79 @@ impl Main {
             })
         });
         self.diff.reply_to = None;
+        self.diff.editing = None;
+    }
+
+    /// Scrolls to the next file after the one at the top that isn't viewed, going round once.
+    pub(super) fn next_unviewed(&mut self) {
+        let Some(detail) = self.shown_detail() else {
+            return;
+        };
+        let Some(viewed) = &detail.viewed else { return };
+        let unviewed: Vec<bool> = detail
+            .files
+            .iter()
+            .map(|f| viewed.get(&f.filename).is_none_or(|v| v != "VIEWED"))
+            .collect();
+        let names: Vec<String> = detail.files.iter().map(|f| f.filename.clone()).collect();
+        let found = self
+            .next_row(|row| matches!(row, DiffRow::Header(f) if unviewed.get(*f) == Some(&true)));
+        if let Some((at, DiffRow::Header(file))) = found {
+            // It may have been folded by hand; what is jumped to is opened.
+            self.diff.collapsed.remove(&names[file]);
+            self.scroll_diff(at);
+        }
+    }
+
+    pub(super) fn next_unresolved(&mut self) {
+        let Some(detail) = self.shown_detail() else {
+            return;
+        };
+        let open: HashSet<String> = detail
+            .threads()
+            .iter()
+            .filter(|t| !t.resolved)
+            .map(|t| t.id.clone())
+            .collect();
+        let found = self.next_row(|row| matches!(row, DiffRow::Thread(_, id) if open.contains(id)));
+        if let Some((at, _)) = found {
+            self.scroll_diff(at);
+        }
+    }
+
+    fn next_row(&self, wanted: impl Fn(&DiffRow) -> bool) -> Option<(usize, DiffRow)> {
+        let rows = &self.diff.rows;
+        let top = self.diff.list.logical_scroll_top().item_ix;
+        (top + 1..rows.len())
+            .chain(0..=top.min(rows.len().checked_sub(1)?))
+            .find(|&i| wanted(&rows[i]))
+            .map(|i| (i, rows[i].clone()))
+    }
+
+    fn scroll_diff(&mut self, at: usize) {
+        self.diff.list.scroll_to(ListOffset {
+            item_ix: at,
+            offset_in_item: px(0.),
+        });
+    }
+
+    /// Keeps what is in the composer until the review is submitted.
+    pub(super) fn keep_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let body = self.fields.reply.read(cx).value().trim().to_string();
+        let (Some(range), false) = (self.diff.range.clone(), body.is_empty()) else {
+            return;
+        };
+        self.diff.range = None;
+        let editing = self.diff.editing.take();
+        let commit = self.shown_detail().and_then(|d| d.item.head_sha.clone());
+        let draft = self.drafts.entry(self.diff.item.clone()).or_default();
+        draft.commit = draft.commit.clone().or(commit);
+        match editing.and_then(|at| draft.comments.get_mut(at)) {
+            Some(comment) => comment.body = body,
+            None => draft.comments.push(DraftComment { range, body }),
+        }
+        self.save_drafts();
+        super::set_area(&self.fields.reply, "", window, cx);
     }
 
     fn half(
@@ -529,6 +606,16 @@ impl Main {
                         }
                     })
                 });
+                let copied = file.filename.clone();
+                let copy = self.button(
+                    ("copy-path", index),
+                    Btn::square("copy", "Copy path"),
+                    cx,
+                    move |this, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        this.toast("Path copied.", cx);
+                    },
+                );
                 let renamed = file.previous_filename.as_ref().map(|p| format!("{p} → "));
                 framed(div())
                     .flex()
@@ -563,6 +650,7 @@ impl Main {
                             .text_color(rgb(t.red))
                             .child(format!("−{}", file.deletions)),
                     )
+                    .child(copy)
                     .children(tick)
                     .into_any_element()
             }
@@ -753,7 +841,21 @@ impl Main {
                             }
                         }
                         this.drafts.retain(|_, d| !d.comments.is_empty());
+                        this.diff.editing = None;
+                        this.diff.range = None;
                         this.save_drafts();
+                    },
+                );
+                let edited = draft.clone();
+                let edit = self.button(
+                    ("edit-draft", position),
+                    Btn::new("Edit"),
+                    cx,
+                    move |this, window, cx| {
+                        this.diff.range = Some(edited.range.clone());
+                        this.diff.editing = Some(position);
+                        this.diff.reply_to = None;
+                        super::set_area(&this.fields.reply, &edited.body, window, cx);
                     },
                 );
                 framed(div())
@@ -769,6 +871,7 @@ impl Main {
                                     .child(chip("Pending", Some(t.amber)))
                                     .child(faint(draft.range.label()))
                                     .child(div().flex_1())
+                                    .child(edit)
                                     .child(remove),
                             )
                             .child(draft.body.clone()),
@@ -789,29 +892,20 @@ impl Main {
         let pending = self.drafts_of(&self.diff.item).len();
         let cancel = self.button("line-cancel", Btn::new("Cancel"), cx, |this, window, cx| {
             this.diff.range = None;
+            this.diff.editing = None;
             super::set_area(&this.fields.reply, "", window, cx);
         });
         let add = self.button(
             "line-add",
-            Btn::new(if pending > 0 {
+            Btn::new(if self.diff.editing.is_some() {
+                "Save"
+            } else if pending > 0 {
                 "Add to review"
             } else {
                 "Start a review"
             }),
             cx,
-            |this, window, cx| {
-                let body = this.fields.reply.read(cx).value().trim().to_string();
-                let (Some(range), false) = (this.diff.range.clone(), body.is_empty()) else {
-                    return;
-                };
-                this.diff.range = None;
-                let commit = this.shown_detail().and_then(|d| d.item.head_sha.clone());
-                let draft = this.drafts.entry(this.diff.item.clone()).or_default();
-                draft.commit = draft.commit.clone().or(commit);
-                draft.comments.push(DraftComment { range, body });
-                this.save_drafts();
-                super::set_area(&this.fields.reply, "", window, cx);
-            },
+            |this, window, cx| this.keep_comment(window, cx),
         );
         let post = self.button(
             "line-post",
@@ -860,7 +954,7 @@ impl Main {
                     .gap(px(8.))
                     .child(cancel)
                     .child(add)
-                    .child(post),
+                    .children(self.diff.editing.is_none().then_some(post)),
             )
             .into_any_element()
     }
@@ -887,6 +981,13 @@ impl Main {
                 let viewed = file
                     .and_then(|f| detail.viewed.as_ref()?.get(&detail.files[f].filename))
                     .is_some_and(|v| v == "VIEWED");
+                let comments = file.map_or(0, |f| {
+                    detail
+                        .threads()
+                        .iter()
+                        .filter(|t| t.path == detail.files[f].filename)
+                        .count()
+                });
                 let folded = self.diff.closed_folders.contains(&row.path);
                 let path = row.path.clone();
                 self.pressable(("tree", index), cx, move |this, _, _| match file {
@@ -936,6 +1037,10 @@ impl Main {
                         .text_size(px(12.))
                         .child(row.name),
                 )
+                .when(comments > 0, |d| {
+                    d.child(icon("comment", 10., t.text_3))
+                        .child(faint(comments.to_string()))
+                })
                 .into_any_element()
             })
             .collect();
@@ -1043,8 +1148,31 @@ impl Main {
                 .child(faint(format!("{unloaded} files not loaded")))
                 .child(button)
         });
-        let tree = (window.viewport_size().width > px(1180.) || self.expanded)
+        let hidden = self.settings.hide_tree;
+        let tree = (!hidden && (window.viewport_size().width > px(1180.) || self.expanded))
             .then(|| self.file_tree(detail, &shown, cx));
+        let toggle = self.button(
+            "tree-toggle",
+            Btn::square("folder", "Show the file tree").on(!hidden),
+            cx,
+            move |this, _, _| {
+                this.settings.hide_tree = !hidden;
+                this.save_settings();
+            },
+        );
+        let unviewed = self.button(
+            "next-unviewed",
+            Btn::square("file", "Next unviewed file (⌥⌘F)").enabled(detail.viewed.is_some()),
+            cx,
+            |this, _, _| this.next_unviewed(),
+        );
+        let thread = self.button(
+            "next-thread",
+            Btn::square("comment", "Next unresolved thread (⌥⌘T)")
+                .enabled(detail.threads().iter().any(|t| !t.resolved)),
+            cx,
+            |this, _, _| this.next_unresolved(),
+        );
         let diff = if detail.files.is_empty() {
             muted("No changed files.").into_any_element()
         } else {
@@ -1067,6 +1195,9 @@ impl Main {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
+                    .child(toggle)
+                    .child(unviewed)
+                    .child(thread)
                     .child(style)
                     .child(space)
                     .children(viewed)

@@ -74,6 +74,11 @@ pub struct Settings {
     pub conversation_filter: u8,
     pub merge_method: MergeMethod,
     pub unread_only: bool,
+    /// The file tree beside a diff is put away.
+    pub hide_tree: bool,
+    /// How the lists of pull requests and repositories are sorted.
+    pub list_sort: u8,
+    pub repo_sort: u8,
 }
 
 impl Default for Settings {
@@ -91,6 +96,9 @@ impl Default for Settings {
             conversation_filter: 0,
             merge_method: MergeMethod::Merge,
             unread_only: true,
+            hide_tree: false,
+            list_sort: 0,
+            repo_sort: 0,
         }
     }
 }

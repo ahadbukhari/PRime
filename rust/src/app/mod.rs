@@ -20,6 +20,8 @@ pub struct SignIn {
     pub connecting: bool,
     pub message: Option<String>,
     pub can_retry: bool,
+    /// A new sign-in that GitHub has yet to answer for.
+    pub unchecked: Option<crate::github::Credential>,
     pub code: Option<signin::Code>,
     pub cancel: Option<Arc<AtomicBool>>,
 }

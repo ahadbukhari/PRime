@@ -115,10 +115,24 @@ impl Main {
         });
         let checking = client.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { checking.viewer() })
-                .await;
+            // A token that was just made can take a moment to be known everywhere.
+            let mut tries = 1;
+            let result = loop {
+                let asked = checking.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { asked.viewer() })
+                    .await;
+                match result {
+                    Err(Error::Api(_) | Error::Network(_)) if tries < 3 => {
+                        cx.background_executor()
+                            .timer(Duration::from_secs(tries * 2))
+                            .await;
+                        tries += 1;
+                    }
+                    other => break other,
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -141,7 +155,17 @@ impl Main {
                         );
                         this.sign_in.can_retry = true;
                     }
-                    Err(error) => this.sign_in.message = Some(error.to_string()),
+                    Err(Error::Unauthorized) => {
+                        this.sign_in.message = Some("GitHub didn’t accept that token.".into())
+                    }
+                    Err(error) => {
+                        this.sign_in.message = Some(format!(
+                            "Signed in, but GitHub didn’t return your account: {error}"
+                        ));
+                        // Kept, so that trying again doesn't need another code.
+                        this.sign_in.unchecked = Some(client.credential());
+                        this.sign_in.can_retry = true;
+                    }
                 }
                 cx.notify();
             });

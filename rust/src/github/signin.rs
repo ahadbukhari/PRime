@@ -94,6 +94,8 @@ pub fn wait_for_token(code: &Code, cancelled: &AtomicBool) -> Result<Option<Cred
         Utc::now().timestamp_micros(),
         std::process::id()
     );
+    // Answers GitHub doesn't document are taken to be passing, a few times over.
+    let mut strange = 0;
     while code.expires > Utc::now() {
         for _ in 0..interval * 10 {
             if cancelled.load(Ordering::Relaxed) {
@@ -114,9 +116,21 @@ pub fn wait_for_token(code: &Code, cancelled: &AtomicBool) -> Result<Option<Cred
             return Ok(Some(found));
         }
         match answer["error"].as_str() {
-            Some("authorization_pending") => {}
+            Some("authorization_pending") => strange = 0,
             Some("slow_down") => interval = answer["interval"].as_u64().unwrap_or(interval + 5),
-            _ => return Err(failure(&answer)),
+            Some("expired_token" | "access_denied" | "device_flow_disabled") => {
+                return Err(failure(&answer))
+            }
+            other => {
+                strange += 1;
+                if strange >= 3 {
+                    return Err(api_error(format!(
+                        "GitHub didn’t give a token: {} ({})",
+                        failure(&answer),
+                        other.unwrap_or("no error code")
+                    )));
+                }
+            }
         }
     }
     Err(failure(&json!({ "error": "expired_token" })))

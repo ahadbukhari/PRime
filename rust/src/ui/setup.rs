@@ -126,7 +126,13 @@ impl Main {
         let remember = self.remember;
         let stay = self.button(
             "stay",
-            Btn::new("Stay signed in on this Mac").on(remember),
+            if remember {
+                Btn::new("Stay signed in on this Mac")
+                    .icon("check")
+                    .on(true)
+            } else {
+                Btn::new("Stay signed in on this Mac")
+            },
             cx,
             |this, _, _| this.set_remember(!this.remember),
         );
@@ -137,7 +143,10 @@ impl Main {
                 "retry",
                 Btn::new("Try again").icon("restart"),
                 cx,
-                |this, _, cx| this.restore_connection(cx),
+                |this, _, cx| match this.sign_in.unchecked.take() {
+                    Some(credential) => this.connect(credential, false, cx),
+                    None => this.restore_connection(cx),
+                },
             ));
         }
         frame.child(body)

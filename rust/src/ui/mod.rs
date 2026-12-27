@@ -243,6 +243,24 @@ impl Main {
             }
             return;
         }
+        let option = event.keystroke.modifiers.alt;
+        if command && option && self.diff.tab == diffview::Tab::Files {
+            match key {
+                "f" => self.next_unviewed(),
+                "t" => self.next_unresolved(),
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // ⌘↩ sends what is being written on lines of a diff.
+        if command && key == "enter" && self.diff.range.is_some() && self.sheet.is_none() {
+            self.keep_comment(window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let handled = match key {
             "escape" => {
                 if self.menu.take().is_none()
