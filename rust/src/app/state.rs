@@ -1,0 +1,435 @@
+//! What the app knows: lists, what was opened, and where the window is.
+
+use crate::github::SearchResults;
+use crate::model::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// Something read from GitHub: what is there, whether more is on the way, and what went wrong.
+#[derive(Clone, Debug)]
+pub struct Load<T> {
+    pub value: Option<T>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+impl<T> Default for Load<T> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            loading: false,
+            error: None,
+        }
+    }
+}
+
+impl<T> Load<T> {
+    pub fn ready(value: T) -> Self {
+        Self {
+            value: Some(value),
+            loading: false,
+            error: None,
+        }
+    }
+
+    /// Keeps what was there if the new read failed.
+    pub fn finish(&mut self, result: Result<T, String>) {
+        self.loading = false;
+        match result {
+            Ok(value) => {
+                self.value = Some(value);
+                self.error = None;
+            }
+            Err(message) => self.error = Some(message),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum RunFilter {
+    All,
+    Failed,
+    Active,
+}
+
+impl RunFilter {
+    pub const ALL: [Self; 3] = [Self::All, Self::Failed, Self::Active];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::All => "All Runs",
+            Self::Failed => "Failed",
+            Self::Active => "In Progress",
+        }
+    }
+
+    pub fn includes(self, run: &Run) -> bool {
+        match self {
+            Self::All => true,
+            Self::Failed => run.state() == RunState::Failure,
+            Self::Active => run.state().active(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub enum RepoTab {
+    #[default]
+    Code,
+    PullRequests,
+    Issues,
+    Actions,
+    Releases,
+}
+
+impl RepoTab {
+    pub const ALL: [Self; 5] = [
+        Self::Code,
+        Self::PullRequests,
+        Self::Issues,
+        Self::Actions,
+        Self::Releases,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Code => "Code",
+            Self::PullRequests => "Pull Requests",
+            Self::Issues => "Issues",
+            Self::Actions => "Actions",
+            Self::Releases => "Releases",
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Selection {
+    #[default]
+    Overview,
+    Inbox,
+    Pulls(PrFilter),
+    Issues,
+    Runs(RunFilter),
+    Repositories,
+    Repo(String),
+    Projects,
+    Project(String),
+}
+
+/// The three areas of the sidebar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    Activity,
+    Code,
+    Projects,
+}
+
+impl Selection {
+    pub fn area(&self) -> Area {
+        match self {
+            Self::Overview | Self::Inbox | Self::Pulls(_) | Self::Issues => Area::Activity,
+            Self::Runs(_) | Self::Repositories | Self::Repo(_) => Area::Code,
+            Self::Projects | Self::Project(_) => Area::Projects,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match self {
+            Self::Overview => "Overview".into(),
+            Self::Inbox => "Notifications".into(),
+            Self::Pulls(filter) => filter.title().into(),
+            Self::Issues => "Issues".into(),
+            Self::Runs(filter) => filter.title().into(),
+            Self::Repositories => "Repositories".into(),
+            Self::Repo(name) => name.clone(),
+            Self::Projects => "Projects".into(),
+            Self::Project(_) => "Project".into(),
+        }
+    }
+}
+
+/// What a detail pane shows.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Route {
+    Item(Box<WorkItem>),
+    Repo(String),
+    Run(Box<Run>),
+    Code(Box<CodeLocation>),
+    Notification(Box<Notification>),
+}
+
+impl Route {
+    pub fn key(&self) -> String {
+        match self {
+            Self::Item(i) => format!("item:{}", i.id),
+            Self::Repo(r) => format!("repo:{r}"),
+            Self::Run(r) => format!("run:{}", r.id),
+            Self::Code(c) => format!("code:{}", c.key()),
+            Self::Notification(n) => format!("note:{}", n.id),
+        }
+    }
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Location {
+    pub selection: Selection,
+    pub selected: Option<Route>,
+    pub path: Vec<Route>,
+    pub repo_tab: RepoTab,
+    pub pr_state: PrState,
+    pub pr_repo: Option<String>,
+}
+
+impl Location {
+    pub fn page(selection: Selection) -> Self {
+        Self {
+            selection,
+            ..Self::default()
+        }
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        let keys = |l: &Self| {
+            let selected = l.selected.as_ref().map(Route::key);
+            let path: Vec<String> = l.path.iter().map(Route::key).collect();
+            (selected, path)
+        };
+        self.selection == other.selection
+            && self.repo_tab == other.repo_tab
+            && keys(self) == keys(other)
+    }
+
+    /// What the detail pane or the whole page shows.
+    pub fn top(&self) -> Option<&Route> {
+        self.path.last().or(self.selected.as_ref())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum OpenList {
+    Pulls(PrFilter),
+    Issues,
+}
+
+/// What a list beyond the open ones is of.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Scope {
+    Filter(PrFilter),
+    Repo(String),
+    RepoIssues(String),
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Hash, Debug)]
+pub struct ItemFilters {
+    pub author: String,
+    pub assignee: String,
+    pub label: String,
+}
+
+impl ItemFilters {
+    pub fn is_empty(&self) -> bool {
+        self.qualifiers().is_empty()
+    }
+
+    /// The search qualifiers, leaving out anything that isn't a login.
+    pub fn qualifiers(&self) -> String {
+        let login = |text: &str| {
+            let text = text.trim();
+            let name = text.trim_start_matches('@');
+            let valid =
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            (text == "@me")
+                .then(|| text.to_string())
+                .or_else(|| valid.then(|| name.to_string()))
+        };
+        let mut result = String::new();
+        if let Some(author) = login(&self.author) {
+            result += &format!(" author:{author}");
+        }
+        if let Some(assignee) = login(&self.assignee) {
+            result += &format!(" assignee:{assignee}");
+        }
+        let label = self.label.trim();
+        if !label.is_empty() {
+            result += &format!(
+                " label:\"{}\"",
+                label.replace('\\', "\\\\").replace('"', "\\\"")
+            );
+        }
+        result
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct HistoryKey {
+    pub scope: Scope,
+    pub state: PrState,
+    pub filters: ItemFilters,
+}
+
+impl HistoryKey {
+    pub fn queries(&self, login: &str) -> Vec<String> {
+        let base = match &self.scope {
+            Scope::Filter(filter) => filter.queries(login, self.state),
+            Scope::Repo(name) => {
+                let state = if self.state == PrState::Open {
+                    "is:open"
+                } else {
+                    self.state.qualifier()
+                };
+                vec![format!("repo:{name} is:pr {state} sort:updated-desc")]
+            }
+            Scope::RepoIssues(name) => {
+                let state = if self.state == PrState::Closed {
+                    "closed"
+                } else {
+                    "open"
+                };
+                vec![format!("repo:{name} is:issue is:{state} sort:updated-desc")]
+            }
+        };
+        base.into_iter()
+            .map(|q| q + &self.filters.qualifiers())
+            .collect()
+    }
+}
+
+/// The state and filters picked on a repository's Pull Requests or Issues tab.
+#[derive(Clone, Default, Debug)]
+pub struct ListChoice {
+    pub state: PrState,
+    pub filters: ItemFilters,
+}
+
+#[derive(Default)]
+pub struct Inbox {
+    pub items: Vec<Notification>,
+    pub has_older: bool,
+    pub has_more_unread: bool,
+    pub pages: usize,
+    pub loaded: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub unread_only: bool,
+    pub reason: usize,
+    pub fetched_at: Option<Date>,
+}
+
+#[derive(Default)]
+pub struct RepoData {
+    pub items: Load<(ItemPages, ItemPages)>,
+    pub pr_pages: usize,
+    pub issue_pages: usize,
+    pub releases: Load<Vec<Release>>,
+    pub branches: Load<Vec<Branch>>,
+    pub workflows: Load<Vec<Workflow>>,
+    pub runs: Load<Vec<Run>>,
+}
+
+#[derive(Default)]
+pub struct RunData {
+    pub run: Option<Run>,
+    pub jobs: Load<Vec<Job>>,
+    pub artifacts: Load<Vec<Artifact>>,
+    pub open_job: Option<i64>,
+    pub logs: HashMap<i64, Load<String>>,
+}
+
+pub enum Picture {
+    Loading,
+    Ready(Arc<gpui_kit::Image>),
+    Missing,
+}
+
+/// Everything read for the signed in account. Signing out replaces it.
+#[derive(Default)]
+pub struct Store {
+    pub viewer: Option<Viewer>,
+    pub pulls: HashMap<PrFilter, ItemPages>,
+    pub issues: ItemPages,
+    pub list_pages: HashMap<OpenList, usize>,
+    pub history: HashMap<HistoryKey, Load<ItemPages>>,
+    pub history_pages: HashMap<HistoryKey, usize>,
+    pub repos: Vec<Repo>,
+    pub projects: Vec<Project>,
+    pub projects_error: Option<String>,
+    pub runs: Vec<Run>,
+    pub runs_error: Option<String>,
+    pub inbox: Inbox,
+    pub details: HashMap<String, Load<ItemDetail>>,
+    pub depth: HashMap<String, Depth>,
+    pub repo: HashMap<String, RepoData>,
+    pub listings: HashMap<String, Load<Listing>>,
+    pub files: HashMap<String, Load<CodeFile>>,
+    /// The branch last picked on each repository's Code tab.
+    pub picked_branch: HashMap<String, String>,
+    pub run_data: HashMap<i64, RunData>,
+    pub boards: HashMap<String, Load<ProjectBoard>>,
+    pub project_info: HashMap<String, Load<ProjectInfo>>,
+    /// Pull request ids already seen, so that only new ones are announced.
+    pub known_prs: Option<HashSet<String>>,
+    pub announced: HashMap<String, Date>,
+    pub searches: HashMap<String, (std::time::Instant, SearchResults)>,
+    pub last_updated: Option<Date>,
+}
+
+impl Store {
+    pub fn repo_named(&self, name: &str) -> Option<&Repo> {
+        self.repos.iter().find(|r| r.full_name == name)
+    }
+
+    /// The repository, or a bare stand-in while the list isn't read.
+    pub fn repo_or_stub(&self, name: &str) -> Repo {
+        self.repo_named(name).cloned().unwrap_or_else(|| Repo {
+            full_name: name.into(),
+            url: format!("https://github.com/{name}"),
+            ..Repo::default()
+        })
+    }
+
+    pub fn open_list(&self, list: OpenList) -> ItemPages {
+        match list {
+            OpenList::Pulls(filter) => self.pulls.get(&filter).cloned().unwrap_or_default(),
+            OpenList::Issues => self.issues.clone(),
+        }
+    }
+
+    pub fn unread(&self) -> usize {
+        self.inbox.items.iter().filter(|n| n.unread).count()
+    }
+
+    /// Every pull request and issue in memory, once each, newest first.
+    pub fn loaded_items(&self) -> Vec<WorkItem> {
+        let mut seen = HashSet::new();
+        let mut all: Vec<&WorkItem> = self
+            .pulls
+            .values()
+            .flat_map(|p| &p.items)
+            .chain(&self.issues.items)
+            .chain(
+                self.repo
+                    .values()
+                    .filter_map(|r| r.items.value.as_ref())
+                    .flat_map(|v| v.0.items.iter().chain(&v.1.items)),
+            )
+            .chain(
+                self.history
+                    .values()
+                    .filter_map(|h| h.value.as_ref())
+                    .flat_map(|p| &p.items),
+            )
+            .chain(
+                self.boards
+                    .values()
+                    .filter_map(|b| b.value.as_ref())
+                    .flat_map(|b| b.cards.iter().map(|c| &c.item)),
+            )
+            .collect();
+        all.sort_by_key(|i| std::cmp::Reverse(i.updated_at));
+        all.into_iter()
+            .filter(|i| i.number > 0 && seen.insert(i.id.clone()))
+            .cloned()
+            .collect()
+    }
+}

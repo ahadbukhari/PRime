@@ -1,0 +1,635 @@
+//! The description and everything said after it: comments, reviews, threads, commits and events.
+
+use super::controls::*;
+use super::theme::th;
+use crate::app::Main;
+use crate::model::*;
+use gpui_kit::component::input::Textarea;
+use gpui_kit::component::text::TextView;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+/// Markdown as GitHub writes it, selectable.
+pub fn markdown(id: impl Into<ElementId>, text: &str) -> TextView {
+    TextView::markdown(id, SharedString::from(text.to_string())).selectable(true)
+}
+
+fn hashed(text: &str) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish() as usize
+}
+
+impl Main {
+    fn reactions(&mut self, subject: &str, reactions: &[Reaction], cx: &mut Context<Self>) -> Div {
+        let key = hashed(subject);
+        let chips: Vec<AnyElement> = reactions
+            .iter()
+            .enumerate()
+            .map(|(index, r)| {
+                let (subject, content, mine) = (subject.to_string(), r.content.clone(), r.mine);
+                self.button(
+                    ("reaction", key.wrapping_add(index)),
+                    Btn::new(format!("{} {}", emoji(&r.content), r.count)).on(mine),
+                    cx,
+                    move |this, _, cx| this.react(&subject, &content, !mine, cx),
+                )
+                .into_any_element()
+            })
+            .collect();
+        let menu = self.menu_key.as_deref() == Some(subject);
+        let subject = subject.to_string();
+        let add = self.button(
+            ("react", key),
+            Btn::new("☺").tip("Add a reaction").on(menu),
+            cx,
+            {
+                let subject = subject.clone();
+                move |this, _, _| {
+                    this.menu_key =
+                        (this.menu_key.as_ref() != Some(&subject)).then(|| subject.clone())
+                }
+            },
+        );
+        let mine: Vec<String> = reactions
+            .iter()
+            .filter(|r| r.mine)
+            .map(|r| r.content.clone())
+            .collect();
+        let picker = menu.then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(
+                    REACTIONS
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (content, face))| {
+                            let (subject, content) = (subject.clone(), content.to_string());
+                            let added = mine.contains(&content);
+                            self.button(
+                                ("pick", index),
+                                Btn::new(*face).on(added),
+                                cx,
+                                move |this, _, cx| {
+                                    this.menu_key = None;
+                                    this.react(&subject, &content, !added, cx);
+                                },
+                            )
+                        }),
+                )
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.))
+            .children(chips)
+            .child(add)
+            .children(picker)
+    }
+
+    fn react(&mut self, subject: &str, content: &str, added: bool, cx: &mut Context<Self>) {
+        let (subject, content, id) = (
+            subject.to_string(),
+            content.to_string(),
+            self.diff.item.clone(),
+        );
+        self.write(
+            cx,
+            "",
+            move |c| c.set_reaction(&content, &subject, added),
+            move |this, cx| this.load_detail(&id, true, cx),
+        );
+    }
+
+    /// Puts the words, quoted, under what is already being written.
+    fn quote(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted: String = body.lines().map(|l| format!("> {l}\n")).collect();
+        let written = self.fields.comment.read(cx).value().to_string();
+        let gap = if written.is_empty() { "" } else { "\n\n" };
+        super::set_area(
+            &self.fields.comment,
+            &format!("{written}{gap}{quoted}\n"),
+            window,
+            cx,
+        );
+        self.diff.preview = false;
+    }
+
+    pub(super) fn comment_card(
+        &mut self,
+        comment: &Comment,
+        opening: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = th();
+        let key = hashed(&comment.id);
+        let avatar = self.avatar(&comment.author, 22., cx);
+        let verdict = match comment.review_state.as_deref() {
+            Some("APPROVED") => Some(("Approved", t.green)),
+            Some("CHANGES_REQUESTED") => Some(("Requested changes", t.red)),
+            Some("COMMENTED") => Some(("Reviewed", t.text_3)),
+            Some("DISMISSED") => Some(("Review dismissed", t.text_3)),
+            _ => None,
+        };
+        let association = comment
+            .association
+            .as_deref()
+            .filter(|a| !matches!(*a, "NONE" | ""))
+            .map(|a| chip(a.replace('_', " ").to_lowercase(), None));
+        let body = comment.body.clone();
+        let quote = self.button(
+            ("quote", key),
+            Btn::square("comment", "Quote reply").enabled(!body.is_empty()),
+            cx,
+            move |this, window, cx| this.quote(&body, window, cx),
+        );
+        let url = comment.url.clone();
+        let open = self.button(
+            ("open-comment", key),
+            Btn::square("open", "Open on GitHub").enabled(!url.is_empty()),
+            cx,
+            move |_, _, cx| cx.open_url(&url),
+        );
+        let reactions =
+            (!comment.id.is_empty()).then(|| self.reactions(&comment.id, &comment.reactions, cx));
+        panel()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(avatar)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(comment.author.clone()),
+                    )
+                    .child(faint(ago(comment.created_at)))
+                    .children(association)
+                    .children(verdict.map(|v| chip(v.0, Some(v.1))))
+                    .child(div().flex_1())
+                    .child(quote)
+                    .child(open),
+            )
+            .map(|d| {
+                if comment.body.is_empty() {
+                    d.when(opening, |d| d.child(muted("No description provided.")))
+                } else {
+                    d.child(markdown(("body", key), &comment.body))
+                }
+            })
+            .children(reactions)
+    }
+
+    pub(super) fn thread_card(
+        &mut self,
+        thread: &ReviewThread,
+        with_hunk: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = th();
+        let key = hashed(&thread.id);
+        let open = self.open_threads.contains(&thread.id) == thread.resolved;
+        let id = thread.id.clone();
+        let toggle = self.button(
+            ("thread-fold", key),
+            Btn::square(if open { "chevron" } else { "right" }, "Fold"),
+            cx,
+            move |this, _, _| {
+                if !this.open_threads.remove(&id) {
+                    this.open_threads.insert(id.clone());
+                }
+            },
+        );
+        let place = match thread.line {
+            Some(line) => format!("{} · line {line}", thread.path),
+            None => thread.path.clone(),
+        };
+        let mut card = panel()
+            .p(px(10.))
+            .font_family("Inter")
+            .text_size(px(13.))
+            .line_height(relative(1.45))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(toggle)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .child(place),
+                    )
+                    .when(thread.outdated, |d| {
+                        d.child(chip("Outdated", Some(t.amber)))
+                    })
+                    .when(thread.resolved, |d| {
+                        d.child(chip("Resolved", Some(t.purple)))
+                    }),
+            );
+        if !open {
+            return card;
+        }
+        if with_hunk && !thread.diff_hunk.is_empty() {
+            // The last few lines are what was commented on.
+            let lines: Vec<&str> = thread.diff_hunk.lines().collect();
+            card = card.child(
+                div()
+                    .p(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgba(t.raise))
+                    .font_family("Menlo")
+                    .text_size(px(11.))
+                    .children(lines[lines.len().saturating_sub(4)..].iter().map(|line| {
+                        let color = match line.chars().next() {
+                            Some('+') => t.green,
+                            Some('-') => t.red,
+                            _ => t.text_2,
+                        };
+                        div().text_color(rgb(color)).child(line.to_string())
+                    })),
+            );
+        }
+        for comment in &thread.comments {
+            let avatar = self.avatar(&comment.author, 18., cx);
+            let comment_key = hashed(&comment.id);
+            let reactions = self.reactions(&comment.id, &comment.reactions, cx);
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .child(avatar)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(comment.author.clone()),
+                            )
+                            .child(faint(ago(comment.created_at))),
+                    )
+                    .child(markdown(("thread-body", comment_key), &comment.body))
+                    .child(reactions),
+            );
+        }
+        let replying = self.diff.reply_to.as_deref() == Some(&thread.id);
+        let thread_id = thread.id.clone();
+        let reply = (thread.can_reply && !replying).then(|| {
+            self.button(
+                ("reply", key),
+                Btn::new("Reply"),
+                cx,
+                move |this, window, cx| {
+                    this.diff.range = None;
+                    this.diff.reply_to = Some(thread_id.clone());
+                    super::set_area(&this.fields.reply, "", window, cx);
+                },
+            )
+        });
+        let resolvable = if thread.resolved {
+            thread.can_unresolve
+        } else {
+            thread.can_resolve
+        };
+        let (thread_id, resolved) = (thread.id.clone(), thread.resolved);
+        let resolve = resolvable.then(|| {
+            let text = if resolved {
+                "Unresolve"
+            } else {
+                "Resolve conversation"
+            };
+            self.button(
+                ("resolve", key),
+                Btn::new(text).busy(self.writing),
+                cx,
+                move |this, _, cx| {
+                    let (thread, id) = (thread_id.clone(), this.diff.item.clone());
+                    this.open_threads.remove(&thread);
+                    this.write(
+                        cx,
+                        "",
+                        move |c| c.set_resolved(!resolved, &thread),
+                        move |this, cx| this.load_detail(&id, true, cx),
+                    );
+                },
+            )
+        });
+        if replying {
+            let thread_id = thread.id.clone();
+            let cancel = self.button(
+                ("reply-cancel", key),
+                Btn::new("Cancel"),
+                cx,
+                |this, _, _| this.diff.reply_to = None,
+            );
+            let send = self.button(
+                ("reply-send", key),
+                Btn::new("Reply").primary().busy(self.writing),
+                cx,
+                move |this, _, cx| {
+                    let body = this.fields.reply.read(cx).value().trim().to_string();
+                    if body.is_empty() {
+                        return;
+                    }
+                    let (thread, id) = (thread_id.clone(), this.diff.item.clone());
+                    this.write(
+                        cx,
+                        "Reply posted.",
+                        move |c| c.reply(&thread, &body),
+                        move |this, cx| {
+                            this.diff.reply_to = None;
+                            this.load_detail(&id, true, cx)
+                        },
+                    );
+                },
+            );
+            card = card
+                .child(Textarea::new(&self.fields.reply).h(px(80.)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(cancel)
+                        .child(send),
+                );
+        }
+        card.child(div().flex().gap(px(8.)).children(reply).children(resolve))
+    }
+
+    fn commit_line(
+        &self,
+        index: usize,
+        commit: &CommitEntry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = th();
+        let url = commit.url.clone();
+        self.pressable(("commit", index), cx, move |_, _, cx| cx.open_url(&url))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(2.))
+            .rounded(px(6.))
+            .hover(|d| d.bg(rgba(t.raise_2)))
+            .child(icon("commit", 14., t.text_3))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(commit.headline.clone()),
+            )
+            .when_some(ci_color(commit.status), |d, color| d.child(dot(color)))
+            .child(faint(format!("{} · {}", commit.author, ago(commit.date))))
+            .child(
+                div()
+                    .font_family("Menlo")
+                    .text_size(px(11.))
+                    .text_color(rgb(t.text_2))
+                    .child(commit.sha.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// The box for a new comment, and what can be said with it.
+    fn composer(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> AnyElement {
+        let item = detail.item.clone();
+        let written = self.fields.comment.read(cx).value().to_string();
+        let preview = self.diff.preview;
+        let modes = self.segments(
+            "compose",
+            &[(false, "Write"), (true, "Preview")],
+            preview,
+            cx,
+            |this, preview, _, _| {
+                this.diff.preview = preview;
+            },
+        );
+        let body = if preview {
+            let text = if written.trim().is_empty() {
+                "Nothing to preview".to_string()
+            } else {
+                written
+            };
+            div()
+                .min_h(px(100.))
+                .p(px(8.))
+                .child(markdown("preview", &text))
+                .into_any_element()
+        } else {
+            Textarea::new(&self.fields.comment)
+                .h(px(100.))
+                .into_any_element()
+        };
+        let mut actions = div().flex().flex_wrap().justify_end().gap(px(8.));
+        if item.state != ItemState::Merged {
+            let open = item.state == ItemState::Open;
+            let noun = if item.kind == ItemKind::PullRequest {
+                "pull request"
+            } else {
+                "issue"
+            };
+            let text = if open {
+                format!("Close {noun}")
+            } else {
+                format!("Reopen {noun}")
+            };
+            let subject = item.clone();
+            actions = actions.child(self.button(
+                "state",
+                Btn::new(text).danger().busy(self.writing),
+                cx,
+                move |this, _, cx| {
+                    let (item, id) = (subject.clone(), subject.id.clone());
+                    let message = if open { "Closed." } else { "Reopened." };
+                    this.write(
+                        cx,
+                        message,
+                        move |c| c.set_state(&item, !open),
+                        move |this, cx| {
+                            this.load_detail(&id, true, cx);
+                            this.refresh(false, cx);
+                        },
+                    );
+                },
+            ));
+        }
+        actions = actions.child(div().flex_1());
+        let mine = self
+            .store
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.login == item.author);
+        if item.kind == ItemKind::PullRequest && item.state == ItemState::Open {
+            let pending = self.drafts.get(&item.id).map_or(0, |d| d.comments.len());
+            let text = if pending > 0 {
+                format!("Submit review ({pending})")
+            } else {
+                "Review changes".into()
+            };
+            let subject = item.clone();
+            actions = actions.child(self.button(
+                "review",
+                Btn::new(text).on(pending > 0),
+                cx,
+                move |this, window, cx| {
+                    let verdict = if mine {
+                        Verdict::Comment
+                    } else {
+                        Verdict::Approve
+                    };
+                    this.open_review(subject.clone(), verdict, window, cx);
+                },
+            ));
+        }
+        let subject = item.clone();
+        actions = actions.child(self.button(
+            "comment",
+            Btn::new("Comment").primary().busy(self.writing),
+            cx,
+            move |this, window, cx| {
+                let body = this.fields.comment.read(cx).value().trim().to_string();
+                if body.is_empty() {
+                    return;
+                }
+                let (item, id) = (subject.clone(), subject.id.clone());
+                let handle = window.window_handle();
+                this.write(
+                    cx,
+                    "Comment posted.",
+                    move |c| c.post_comment(&item, &body),
+                    move |this, cx| {
+                        let field = this.fields.comment.clone();
+                        cx.defer(move |cx| {
+                            let _ = handle.update(cx, |_, window, cx| {
+                                super::set_area(&field, "", window, cx)
+                            });
+                        });
+                        this.load_detail(&id, true, cx);
+                    },
+                );
+            },
+        ));
+        panel()
+            .child(div().flex().child(modes))
+            .child(body)
+            .child(actions)
+            .into_any_element()
+    }
+
+    pub(super) fn conversation_tab(
+        &mut self,
+        detail: &ItemDetail,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows: Vec<AnyElement> = vec![self
+            .comment_card(&detail.opening, true, cx)
+            .into_any_element()];
+        if detail.truncated {
+            let id = detail.item.id.clone();
+            rows.push(
+                self.button(
+                    "earlier",
+                    Btn::new("Load older history"),
+                    cx,
+                    move |this, _, cx| this.load_deeper(&id, |d| d.timeline_pages += 1, cx),
+                )
+                .into_any_element(),
+            );
+        }
+        if detail.unloaded_threads > 0 {
+            let id = detail.item.id.clone();
+            let text = format!(
+                "Load older code threads ({} not loaded)",
+                detail.unloaded_threads
+            );
+            rows.push(
+                self.button("earlier-threads", Btn::new(text), cx, move |this, _, cx| {
+                    this.load_deeper(&id, |d| d.thread_pages += 1, cx)
+                })
+                .into_any_element(),
+            );
+        }
+        for (index, entry) in detail.timeline.iter().enumerate() {
+            let row = match entry {
+                Entry::Comment(comment) => {
+                    let mut group = div().flex().flex_col().flex_none().gap(px(8.));
+                    group = group.child(self.comment_card(comment, false, cx));
+                    for thread in &comment.threads {
+                        group = group.child(
+                            div()
+                                .pl(px(24.))
+                                .child(self.thread_card(thread, true, window, cx)),
+                        );
+                    }
+                    group.into_any_element()
+                }
+                Entry::Thread(thread) => self
+                    .thread_card(thread, true, window, cx)
+                    .into_any_element(),
+                Entry::Commit(commit) => self.commit_line(index, commit, cx),
+                Entry::Event(event) => {
+                    let url = event.url.clone();
+                    let line = div()
+                        .flex()
+                        .flex_none()
+                        .items_start()
+                        .gap(px(8.))
+                        .px(px(10.))
+                        .child(div().pt(px(5.)).child(dot(th().text_3)))
+                        .child(
+                            muted(format!(
+                                "{} {} · {}",
+                                event.actor,
+                                event.text,
+                                ago(event.date)
+                            ))
+                            .flex_1()
+                            .min_w_0(),
+                        );
+                    if url.is_empty() {
+                        line.into_any_element()
+                    } else {
+                        line.id(("event", index))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .into_any_element()
+                    }
+                }
+            };
+            rows.push(row);
+        }
+        if detail.item.kind == ItemKind::PullRequest {
+            rows.push(self.merge_box(detail, cx));
+        }
+        rows.push(self.composer(detail, cx));
+        div()
+            .id("conversation")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(10.))
+            .p(px(14.))
+            .overflow_y_scroll()
+            .children(rows)
+            .into_any_element()
+    }
+}
