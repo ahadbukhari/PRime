@@ -297,6 +297,7 @@ impl Main {
         self.collapsed.clear();
         self.location = Default::default();
         self.last_area.clear();
+        self.landed = false;
         self.back.clear();
         self.forward.clear();
         self.banner = None;

@@ -1,4 +1,4 @@
-//! The window: the bar along the top, the sidebar, the list and what was picked from it.
+//! The window: the bar along the top, the repository list, the page and what was picked from it.
 
 mod controls;
 mod conversation;
@@ -6,9 +6,11 @@ mod detail;
 mod diffview;
 mod lists;
 mod menubar;
+mod nav;
 mod pages;
 mod quick;
 mod repo;
+mod settings;
 mod setup;
 mod sheets;
 mod theme;
@@ -17,9 +19,8 @@ pub use diffview::DiffPane;
 pub use quick::QuickPanel;
 pub use sheets::Sheet;
 
-use crate::app::state::{Area, Route, RunFilter, Selection};
+use crate::app::state::{Area, Route, Selection};
 use crate::app::Main;
-use crate::model::*;
 use controls::*;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
@@ -63,8 +64,9 @@ pub struct Fields {
     pub reply: Entity<TextareaState>,
     pub quick: Entity<InputState>,
     pub filter_files: Entity<InputState>,
-    /// The sidebar's repository filter.
+    /// The repository list's filter.
     pub filter_repos: Entity<InputState>,
+    pub filter_settings: Entity<InputState>,
     /// The filters of a repository's Pull Requests and Issues tabs.
     pub author: Entity<InputState>,
     pub assignee: Entity<InputState>,
@@ -89,6 +91,7 @@ impl Fields {
             quick: line("Jump to a repository, pull request or issue…", window, cx),
             filter_files: line("Filter files", window, cx),
             filter_repos: line("Filter repositories", window, cx),
+            filter_settings: line("Find a setting", window, cx),
             author: line("Author", window, cx),
             assignee: line("Assignee", window, cx),
             label: line("Label", window, cx),
@@ -112,6 +115,7 @@ impl Main {
             &self.fields.search,
             &self.fields.filter_files,
             &self.fields.filter_repos,
+            &self.fields.filter_settings,
         ] {
             cx.subscribe_in(field, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -296,13 +300,9 @@ impl Main {
                 }
                 true
             }
-            "1" | "2" | "3" if command && self.signed_in => {
-                let area = match key {
-                    "1" => Area::Activity,
-                    "2" => Area::Code,
-                    _ => Area::Projects,
-                };
-                self.show_area(area, cx);
+            "1" | "2" | "3" | "4" | "5" if command && self.signed_in => {
+                let at = key.parse::<usize>().unwrap_or(1) - 1;
+                self.show_area(nav::SECTIONS[at].0, cx);
                 true
             }
             "f" if command && self.signed_in => {
@@ -321,591 +321,6 @@ impl Main {
             cx.stop_propagation();
             cx.notify();
         }
-    }
-
-    fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = th();
-        let area = self.location.selection.area();
-        let areas = [
-            (Area::Activity, "Activity"),
-            (Area::Code, "Code"),
-            (Area::Projects, "Projects"),
-        ];
-        let back = self.button(
-            "back",
-            Btn::square("left", "Back (⌘[)").enabled(!self.back.is_empty()),
-            cx,
-            |this, _, cx| this.go_back(cx),
-        );
-        let forward = self.button(
-            "forward",
-            Btn::square("right", "Forward (⌘])").enabled(!self.forward.is_empty()),
-            cx,
-            |this, _, cx| this.go_forward(cx),
-        );
-        let tabs = self.segments("areas", &areas, area, cx, |this, area, _, cx| {
-            this.show_area(area, cx)
-        });
-        let jump = self.button(
-            "quick",
-            Btn::new("Quick open  ⌘K").icon("search"),
-            cx,
-            |this, window, cx| this.open_quick(window, cx),
-        );
-        let refresh = self.button(
-            "refresh",
-            Btn::square("restart", "Refresh (⌘R)").busy(self.refreshing),
-            cx,
-            |this, _, cx| this.reload(cx),
-        );
-        let new = self.button(
-            "new-pr",
-            Btn::new("New Pull Request").icon("plus").primary(),
-            cx,
-            |this, window, cx| this.open_new_pull_request(None, window, cx),
-        );
-        let settings = self.button(
-            "settings",
-            Btn::square("gear", "Settings (⌘,)"),
-            cx,
-            |this, _, _| {
-                this.settings_open = true;
-            },
-        );
-        let updated = self
-            .store
-            .last_updated
-            .map(|d| format!("Updated {}", ago(Some(d))))
-            .unwrap_or_default();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(48.))
-            .pl(px(86.))
-            .pr(px(12.))
-            .border_b_1()
-            .border_color(rgba(t.line))
-            .child(back)
-            .child(forward)
-            .child(tabs)
-            .child(div().flex_1())
-            .when(self.demo, |d| d.child(chip("Demo", Some(t.amber))))
-            .child(faint(updated))
-            .child(jump)
-            .child(new)
-            .child(refresh)
-            .child(settings)
-    }
-
-    fn side_row(
-        &self,
-        id: impl Into<ElementId>,
-        image: &str,
-        text: &str,
-        count: String,
-        selection: Selection,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let t = th();
-        let selected = self.location.selection == selection;
-        self.pressable(id, cx, move |this, _, cx| this.show(selection.clone(), cx))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(30.))
-            .px(px(9.))
-            .rounded(px(8.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(if selected { t.text } else { t.text_2 }))
-            .when(selected, |d| d.bg(rgba(t.raise_2)))
-            .hover(|d| d.bg(rgba(t.raise_2)))
-            .child(icon(
-                image,
-                14.,
-                if selected { t.accent_text } else { t.text_3 },
-            ))
-            .child(div().flex_1().min_w_0().truncate().child(text.to_string()))
-            .child(faint(count))
-    }
-
-    /// A repository in the sidebar, with the button that pins it to the top.
-    fn repo_side_row(
-        &self,
-        id: (&'static str, usize),
-        name: &str,
-        pinned: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = th();
-        let open = self.store.repo_named(name).map_or(0, |r| r.open_prs);
-        let count = if open > 0 {
-            open.to_string()
-        } else {
-            String::new()
-        };
-        let repo = name.to_string();
-        let pin = div()
-            .flex_none()
-            .invisible()
-            .group_hover("side-repo", |d| d.visible())
-            .child(
-                self.pressable((id.0, id.1 + 1000), cx, move |this, _, _| {
-                    let pins = &mut this.settings.pinned;
-                    match pins.iter().position(|p| p == &repo) {
-                        Some(at) => {
-                            pins.remove(at);
-                        }
-                        None => pins.push(repo.clone()),
-                    }
-                    this.save_settings();
-                })
-                .aria_label(if pinned { "Unpin" } else { "Pin" })
-                .child(icon(if pinned { "close" } else { "plus" }, 12., t.text_3)),
-            );
-        // Pinned ones have no owner heading, but their names are what matter in a narrow column.
-        let short = name.split_once('/').map_or(name, |p| p.1);
-        self.side_row(id, "repo", short, count, Selection::Repo(name.into()), cx)
-            .group("side-repo")
-            .child(pin)
-            .into_any_element()
-    }
-
-    /// A sidebar heading that folds what is under it. Says whether that is to be shown.
-    fn section(
-        &self,
-        rows: &mut Vec<AnyElement>,
-        name: &str,
-        starts_folded: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        // `folded` records the headings that are not as they start.
-        let folded = self.settings.folded.iter().any(|f| f == name) != starts_folded;
-        let name = SharedString::from(name.to_string());
-        let heading = name.clone();
-        rows.push(
-            self.pressable(name.clone(), cx, move |this, _, _| {
-                let changed = &mut this.settings.folded;
-                match changed.iter().position(|f| f.as_str() == name.as_ref()) {
-                    Some(at) => {
-                        changed.remove(at);
-                    }
-                    None => changed.push(name.to_string()),
-                }
-                this.save_settings();
-            })
-            .flex()
-            .flex_none()
-            .items_center()
-            .child(label(heading).flex_1())
-            .child(icon(
-                if folded { "right" } else { "chevron" },
-                10.,
-                th().text_3,
-            ))
-            .into_any_element(),
-        );
-        !folded
-    }
-
-    /// The tabs of the repository on show, under its row.
-    fn repo_tab_rows(&self, rows: &mut Vec<AnyElement>, name: &str, cx: &mut Context<Self>) {
-        if self.location.selection != Selection::Repo(name.into()) {
-            return;
-        }
-        let t = th();
-        for (index, tab) in crate::app::state::RepoTab::ALL.into_iter().enumerate() {
-            let repo = name.to_string();
-            let chosen = self.location.repo_tab == tab;
-            rows.push(
-                self.pressable(("side-tab", index), cx, move |this, _, cx| {
-                    this.open_repo(&repo, tab, cx)
-                })
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(24.))
-                .pl(px(30.))
-                .rounded(px(7.))
-                .text_size(px(12.))
-                .text_color(rgb(if chosen { t.text } else { t.text_2 }))
-                .when(chosen, |d| d.bg(rgba(t.raise_2)))
-                .hover(|d| d.bg(rgba(t.raise_2)))
-                .child(tab.title())
-                .into_any_element(),
-            );
-        }
-    }
-
-    fn sidebar(&mut self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = th();
-        let number = |n: i64| if n > 0 { n.to_string() } else { String::new() };
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(
-            self.side_row(
-                "overview",
-                "home",
-                "Overview",
-                String::new(),
-                Selection::Overview,
-                cx,
-            )
-            .into_any_element(),
-        );
-        rows.push(
-            self.side_row(
-                "inbox",
-                "inbox",
-                "Notifications",
-                number(self.store.unread() as i64),
-                Selection::Inbox,
-                cx,
-            )
-            .into_any_element(),
-        );
-        rows.push(label("PULL REQUESTS").into_any_element());
-        for (index, filter) in PrFilter::ALL.into_iter().enumerate() {
-            let count = self.store.pulls.get(&filter).map_or(0, ItemPages::count);
-            let image = ["eye", "user", "clock", "folder", "comment"][index];
-            rows.push(
-                self.side_row(
-                    ("pulls", index),
-                    image,
-                    filter.title(),
-                    number(count),
-                    Selection::Pulls(filter),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        let mut busy: Vec<(String, usize)> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for item in self.store.pulls.values().flat_map(|p| &p.items) {
-            if !seen.insert(item.id.as_str()) {
-                continue;
-            }
-            match busy.iter_mut().find(|b| b.0 == item.repo) {
-                Some(found) => found.1 += 1,
-                None => busy.push((item.repo.clone(), 1)),
-            }
-        }
-        busy.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        if busy.is_empty() || !self.section(&mut rows, "BY REPOSITORY", false, cx) {
-            busy.clear();
-        }
-        for (index, (repo, count)) in busy.into_iter().take(8).enumerate() {
-            let name = repo.clone();
-            let chosen = self.location.pr_repo.as_ref() == Some(&repo);
-            rows.push(
-                self.pressable(("by-repo", index), cx, move |this, _, cx| {
-                    this.show(Selection::Pulls(PrFilter::Involved), cx);
-                    let mut location = this.location.clone();
-                    location.pr_repo = Some(name.clone());
-                    this.go(location, cx);
-                })
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .h(px(28.))
-                .px(px(9.))
-                .rounded(px(8.))
-                .when(chosen, |d| d.bg(rgba(t.raise_2)))
-                .hover(|d| d.bg(rgba(t.raise_2)))
-                .child(icon("repo", 13., t.text_3))
-                .child(
-                    div().flex_1().min_w_0().truncate().child(
-                        repo.split_once('/')
-                            .map_or(repo.clone(), |p| p.1.to_string()),
-                    ),
-                )
-                .child(faint(count.to_string()))
-                .into_any_element(),
-            );
-        }
-        rows.push(label("ISSUES").into_any_element());
-        rows.push(
-            self.side_row(
-                "issues",
-                "issue",
-                "Assigned to Me",
-                number(self.store.issues.count()),
-                Selection::Issues,
-                cx,
-            )
-            .into_any_element(),
-        );
-        for (heading, closed, id) in [
-            ("PROJECTS", false, "project"),
-            ("CLOSED PROJECTS", true, "closed"),
-        ] {
-            let found: Vec<(String, String, i64)> = self
-                .store
-                .projects
-                .iter()
-                .filter(|p| p.closed == closed)
-                .map(|p| (p.id.clone(), p.title.clone(), p.item_count))
-                .collect();
-            // Projects keeps its heading even with none open, to reach the page by.
-            if (closed && found.is_empty()) || !self.section(&mut rows, heading, closed, cx) {
-                continue;
-            }
-            if !closed {
-                rows.push(
-                    self.side_row(
-                        "all-projects",
-                        "board",
-                        "All Projects",
-                        String::new(),
-                        Selection::Projects,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            for (index, (project, name, count)) in found.into_iter().enumerate() {
-                rows.push(
-                    self.side_row(
-                        (id, index),
-                        "board",
-                        &name,
-                        number(count),
-                        Selection::Project(project),
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-        }
-        rows.push(
-            self.side_row(
-                "repositories",
-                "repo",
-                "All Repositories",
-                number(self.store.repos.len() as i64),
-                Selection::Repositories,
-                cx,
-            )
-            .into_any_element(),
-        );
-        let workflows = self.section(&mut rows, "WORKFLOWS", false, cx);
-        for (index, filter) in RunFilter::ALL.into_iter().enumerate() {
-            if !workflows {
-                break;
-            }
-            let count = self
-                .store
-                .runs
-                .iter()
-                .filter(|r| filter != RunFilter::All && filter.includes(r))
-                .count();
-            rows.push(
-                self.side_row(
-                    ("runs", index),
-                    "bolt",
-                    filter.title(),
-                    number(count as i64),
-                    Selection::Runs(filter),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        // The repositories with something going on, then the most recently pushed.
-        let mut troubled: Vec<(String, RunState)> = Vec::new();
-        for run in &self.store.runs {
-            if (run.state() == RunState::Failure || run.state().active())
-                && !troubled.iter().any(|t| t.0 == run.repo())
-            {
-                troubled.push((run.repo().to_string(), run.state()));
-            }
-        }
-        if !troubled.is_empty() && self.section(&mut rows, "FAILING OR RUNNING", false, cx) {
-            for (index, (repo, state)) in troubled.into_iter().take(5).enumerate() {
-                let name = repo.clone();
-                rows.push(
-                    self.pressable(("troubled", index), cx, move |this, _, cx| {
-                        this.open_repo(&name, crate::app::state::RepoTab::Actions, cx)
-                    })
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(8.))
-                    .hover(|d| d.bg(rgba(t.raise_2)))
-                    .child(dot(run_color(state)))
-                    .child(
-                        div().flex_1().min_w_0().truncate().child(
-                            repo.split_once('/')
-                                .map_or(repo.clone(), |p| p.1.to_string()),
-                        ),
-                    )
-                    .into_any_element(),
-                );
-            }
-        }
-        rows.push(
-            div()
-                .flex_none()
-                .pt(px(8.))
-                .child(gpui_kit::component::input::Input::new(
-                    &self.fields.filter_repos,
-                ))
-                .into_any_element(),
-        );
-        let filter = self.fields.filter_repos.read(cx).value().to_lowercase();
-        let pinned = self.settings.pinned.clone();
-        let shown: Vec<&String> = pinned
-            .iter()
-            .filter(|p| p.to_lowercase().contains(&filter))
-            .collect();
-        if !shown.is_empty() && self.section(&mut rows, "PINNED", false, cx) {
-            for (index, name) in shown.into_iter().enumerate() {
-                rows.push(self.repo_side_row(("pinned", index), name, true, cx));
-                self.repo_tab_rows(&mut rows, name, cx);
-            }
-        }
-        // Every repository, under its owner: one's own first, then the rest by name.
-        let me = self
-            .store
-            .viewer
-            .as_ref()
-            .map_or(String::new(), |v| v.login.clone());
-        let mut owners: Vec<(String, Vec<String>)> = Vec::new();
-        for repo in &self.store.repos {
-            let name = &repo.full_name;
-            if pinned.contains(name) || !name.to_lowercase().contains(&filter) {
-                continue;
-            }
-            let owner = name.split_once('/').map_or("", |p| p.0);
-            match owners.iter_mut().find(|o| o.0 == owner) {
-                Some(found) => found.1.push(name.clone()),
-                None => owners.push((owner.to_string(), vec![name.clone()])),
-            }
-        }
-        owners.sort_by_key(|o| (o.0 != me, o.0.to_lowercase()));
-        if owners.is_empty() && !filter.is_empty() {
-            rows.push(
-                faint("No matching repository")
-                    .px(px(12.))
-                    .into_any_element(),
-            );
-        }
-        let mut index = 0;
-        for (owner, mut names) in owners {
-            if !self.section(&mut rows, &owner.to_uppercase(), false, cx) {
-                continue;
-            }
-            names.sort_by_key(|n| n.to_lowercase());
-            for name in names {
-                rows.push(self.repo_side_row(("repo", index), &name, false, cx));
-                self.repo_tab_rows(&mut rows, &name, cx);
-                index += 1;
-            }
-        }
-        let viewer = self.store.viewer.clone().unwrap_or_default();
-        let avatar = self.avatar(&viewer.login, 22., cx);
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(if narrow { 215. } else { 250. }))
-            .border_r_1()
-            .border_color(rgba(t.line))
-            .child(
-                div()
-                    .id("sidebar")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(2.))
-                    .p(px(10.))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-            .when(
-                self.updater != crate::update::State::Idle
-                    && self.updater != crate::update::State::UpToDate,
-                |d| {
-                    let offer = matches!(self.updater, crate::update::State::Available(_));
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .px(px(14.))
-                            .py(px(8.))
-                            .child(faint(self.updater.label()))
-                            .when(offer, |d| {
-                                d.child(self.button(
-                                    "install",
-                                    Btn::new("Install and Relaunch").primary(),
-                                    cx,
-                                    |this, _, cx| this.install_update(cx),
-                                ))
-                            }),
-                    )
-                },
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .p(px(12.))
-                    .border_t_1()
-                    .border_color(rgba(t.line))
-                    .child(avatar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(viewer.name.unwrap_or_else(|| viewer.login.clone())),
-                    )
-                    .child(self.account_menu(viewer.login.clone(), cx)),
-            )
-    }
-
-    fn account_menu(&self, login: String, cx: &mut Context<Self>) -> Div {
-        let rows = vec![
-            self.menu_row(
-                "account-settings",
-                false,
-                "Settings…",
-                cx,
-                |this, _, _| this.settings_open = true,
-            ),
-            self.menu_row("account-refresh", false, "Refresh", cx, |this, _, cx| {
-                this.reload(cx)
-            }),
-            self.menu_row(
-                "account-profile",
-                false,
-                "Your GitHub Profile",
-                cx,
-                move |_, _, cx| cx.open_url(&format!("https://github.com/{login}")),
-            ),
-            self.menu_row("account-out", false, "Sign Out", cx, |this, _, _| {
-                let text = if this.demo {
-                    "Leave the demo?"
-                } else {
-                    "PRimeRust forgets this account on this Mac."
-                };
-                this.confirm("Sign out", text, "Sign Out", |this, _| {
-                    this.sign_out(None);
-                    this.starting = false;
-                });
-            }),
-        ];
-        self.drop_down("account", Btn::square("gear", "Account"), rows, cx)
     }
 
     fn banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -951,21 +366,23 @@ impl Main {
         banners
     }
 
-    /// The sidebar and what the chosen page holds.
+    /// The bar, the repository list where it belongs, and what the chosen page holds.
     fn shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let width = window.viewport_size().width;
         let narrow = width < px(1180.);
         let banners = self.banners(cx);
         let expanded = self.expanded && matches!(self.location.top(), Some(Route::Item(_)));
         let body = self.page_body(expanded, window, cx);
-        let sidebar = (!expanded).then(|| self.sidebar(narrow, cx));
+        let listed = !expanded && self.location.selection.area() == Area::Repos;
+        let repos = listed.then(|| self.repo_list(narrow, cx));
+        let filters = (!expanded).then(|| self.filter_bar(cx)).flatten();
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(self.top_bar(cx))
+            .child(self.top_bar(narrow, cx))
             .child(
-                div().flex().flex_1().min_h_0().children(sidebar).child(
+                div().flex().flex_1().min_h_0().children(repos).child(
                     div()
                         .flex()
                         .flex_col()
@@ -973,6 +390,7 @@ impl Main {
                         .min_w_0()
                         .min_h_0()
                         .children(banners)
+                        .children(filters)
                         .child(
                             div()
                                 .flex()
@@ -995,12 +413,18 @@ impl Render for Main {
             set_text(&self.fields.search, "", window, cx);
         }
         self.follow_item(window, cx);
+        self.land(cx);
         let body = if self.signed_in {
             self.shell(window, cx)
         } else {
             self.sign_in_page(cx)
         };
-        let settings = self.settings_open.then(|| self.settings_window(cx));
+        // A search of the settings does not outlast them.
+        if !self.settings_open && !self.fields.filter_settings.read(cx).value().is_empty() {
+            set_text(&self.fields.filter_settings, "", window, cx);
+            self.focus.focus(window, cx);
+        }
+        let settings = self.settings_open.then(|| self.settings_window(window, cx));
         let sheet = self.sheet_window(window, cx);
         let quick = self.quick_window(window, cx);
         div()

@@ -145,11 +145,37 @@ impl Main {
             .find(|l| l.0 == area)
             .map(|l| l.1.clone());
         let first = match area {
-            Area::Activity => Selection::Overview,
-            Area::Code => Selection::Repositories,
+            Area::Repos => Selection::Overview,
+            Area::Pulls => Selection::Pulls(PrFilter::ALL[0]),
+            Area::Issues => Selection::Issues,
+            Area::Actions => Selection::Runs(RunFilter::All),
             Area::Projects => Selection::Projects,
+            Area::Inbox => Selection::Inbox,
         };
         self.show(last.unwrap_or(first), cx);
+    }
+
+    /// Repositories come first: once they are read, a window still on its start page opens one,
+    /// the first pinned or else the first listed.
+    pub fn land(&mut self, cx: &mut Context<Self>) {
+        if self.landed || !self.signed_in || self.store.repos.is_empty() {
+            return;
+        }
+        self.landed = true;
+        if self.location.selection != Selection::Overview || self.location.top().is_some() {
+            return;
+        }
+        let pinned = self.settings.pinned.iter();
+        let first = pinned
+            .filter(|p| self.store.repo_named(p).is_some())
+            .chain(self.store.repos.iter().map(|r| &r.full_name))
+            .next()
+            .cloned();
+        if let Some(name) = first {
+            self.location = Location::page(Selection::Repo(name));
+            let entity = cx.entity();
+            cx.defer(move |cx| entity.update(cx, |this, cx| this.arrived(cx)));
+        }
     }
 
     /// Picks a row of the list column.

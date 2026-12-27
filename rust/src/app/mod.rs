@@ -68,6 +68,8 @@ pub struct Main {
     pub back: Vec<Location>,
     pub forward: Vec<Location>,
     pub last_area: Vec<(Area, Selection)>,
+    /// The start page has given way to a repository, or didn't need to.
+    pub landed: bool,
 
     pub refreshing: bool,
     pub refreshed_at: Option<Date>,
@@ -95,8 +97,9 @@ pub struct Main {
     pub runs_failed_only: bool,
     /// The repositories page shows only this account's.
     pub repo_owner: Option<String>,
-    /// General, Account or Updates.
+    /// General, Account, Updates or About.
     pub settings_tab: u8,
+    pub settings_scroll: ScrollHandle,
     /// The project card whose "Move to" list is open.
     pub moving_card: Option<String>,
     pub runs_workflow: Option<i64>,
@@ -140,6 +143,7 @@ impl Main {
             back: Vec::new(),
             forward: Vec::new(),
             last_area: Vec::new(),
+            landed: false,
             refreshing: false,
             refreshed_at: None,
             activity: ActivityWatch::default(),
@@ -160,6 +164,7 @@ impl Main {
             repo_owner: None,
             moving_card: None,
             settings_tab: 0,
+            settings_scroll: ScrollHandle::new(),
             runs_workflow: None,
             source_shown: false,
             quick: None,

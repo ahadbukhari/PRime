@@ -117,19 +117,25 @@ pub enum Selection {
     Project(String),
 }
 
-/// The three areas of the sidebar.
+/// The sections of the top bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Area {
-    Activity,
-    Code,
+    Repos,
+    Pulls,
+    Issues,
+    Actions,
     Projects,
+    Inbox,
 }
 
 impl Selection {
     pub fn area(&self) -> Area {
         match self {
-            Self::Overview | Self::Inbox | Self::Pulls(_) | Self::Issues => Area::Activity,
-            Self::Runs(_) | Self::Repositories | Self::Repo(_) => Area::Code,
+            Self::Overview | Self::Repositories | Self::Repo(_) => Area::Repos,
+            Self::Pulls(_) => Area::Pulls,
+            Self::Issues => Area::Issues,
+            Self::Runs(_) => Area::Actions,
+            Self::Inbox => Area::Inbox,
             Self::Projects | Self::Project(_) => Area::Projects,
         }
     }

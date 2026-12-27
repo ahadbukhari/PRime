@@ -446,19 +446,51 @@ impl Main {
             .into_any_element()
     }
 
+    /// The Projects page with nothing to list: why, and what can be done about it, in the middle.
+    fn no_projects(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.refreshing {
+            return page("projects").child(busy().flex_1()).into_any_element();
+        }
+        let login = self.store.viewer.as_ref().map(|v| v.login.clone());
+        let create = login.map(|login| {
+            let url = format!("https://github.com/{login}?tab=projects");
+            self.button(
+                "new-project",
+                Btn::new("Create on GitHub").icon("open").primary(),
+                cx,
+                move |_, _, cx| cx.open_url(&url),
+            )
+        });
+        let refresh = self.button(
+            "projects-refresh",
+            Btn::new("Refresh").icon("restart"),
+            cx,
+            |this, _, cx| this.reload(cx),
+        );
+        // A read that failed says so instead of claiming there are none.
+        let (head, text) = match &self.store.projects_error {
+            Some(error) => ("Couldn’t read your projects", error.as_str()),
+            None => (
+                "No projects yet",
+                "Plan work on boards with GitHub Projects. Yours show up here.",
+            ),
+        };
+        page("projects")
+            .child(
+                empty("board", head, text)
+                    .child(div().flex().gap(px(8.)).children(create).child(refresh)),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn projects_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = th();
+        if self.store.projects.is_empty() {
+            return self.no_projects(cx);
+        }
         let mut body = page("projects").child(title("Projects"));
         if let Some(error) = &self.store.projects_error {
             body = body.child(problem(error));
-        }
-        if self.store.projects.is_empty() {
-            let text = if self.refreshing {
-                "Loading…"
-            } else {
-                "No projects."
-            };
-            return body.child(muted(text)).into_any_element();
         }
         let mut grid = div().flex().flex_none().flex_wrap().gap(px(12.));
         for (index, project) in self.store.projects.clone().into_iter().enumerate() {
