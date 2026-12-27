@@ -2,12 +2,15 @@
 
 use super::controls::*;
 use super::theme::th;
-use crate::app::state::{RepoTab, Route, RunFilter, Selection};
+use crate::app::state::{RepoTab, Route, Selection};
 use crate::app::Main;
 use crate::model::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+/// A column a card can be sent to: its option, and its name.
+type Target = (Option<String>, String);
 
 /// A project card being dragged to another column.
 #[derive(Clone)]
@@ -92,12 +95,6 @@ impl Main {
         let t = th();
         let count = |filter| self.store.pulls.get(&filter).map_or(0, ItemPages::count);
         let (reviews, created) = (count(PrFilter::ReviewRequested), count(PrFilter::Created));
-        let failed = self
-            .store
-            .runs
-            .iter()
-            .filter(|r| r.state() == RunState::Failure)
-            .count() as i64;
         let stats = [
             self.stat(
                 "s-review",
@@ -111,7 +108,7 @@ impl Main {
             self.stat(
                 "s-mine",
                 "pr",
-                "Your pull requests",
+                "My open PRs",
                 created,
                 t.green,
                 Selection::Pulls(PrFilter::Created),
@@ -120,32 +117,63 @@ impl Main {
             self.stat(
                 "s-issues",
                 "issue",
-                "Assigned issues",
+                "Issues",
                 self.store.issues.count(),
                 t.blue,
                 Selection::Issues,
                 cx,
             ),
             self.stat(
-                "s-failed",
-                "warning",
-                "Failed runs",
-                failed,
-                t.red,
-                Selection::Runs(RunFilter::Failed),
+                "s-repos",
+                "folder",
+                "Repositories",
+                self.store.repos.len() as i64,
+                t.purple,
+                Selection::Repositories,
                 cx,
             ),
             self.stat(
-                "s-unread",
-                "inbox",
-                "Unread",
-                self.store.unread() as i64,
-                t.purple,
-                Selection::Inbox,
+                "s-projects",
+                "board",
+                "Projects",
+                self.store.projects.iter().filter(|p| !p.closed).count() as i64,
+                t.blue,
+                Selection::Projects,
                 cx,
             ),
         ];
+        let viewer = self.store.viewer.clone();
+        let greeting = viewer.map_or("Overview".to_string(), |v| {
+            let first = v
+                .name
+                .as_deref()
+                .and_then(|n| n.split_whitespace().next())
+                .unwrap_or(&v.login);
+            format!("Hello, {first}")
+        });
+        let updated = self.store.last_updated.map(|date| {
+            let local = date.with_timezone(&chrono::Local);
+            if local.date_naive() == chrono::Local::now().date_naive() {
+                format!("Updated {}", local.format("%-I:%M %p"))
+            } else {
+                format!("Updated {}", local.format("%-d %b %Y, %-I:%M %p"))
+            }
+        });
         let mut body = page("overview").child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(
+                    div()
+                        .font_family("Inter Display")
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(26.))
+                        .child(greeting),
+                )
+                .children(updated.map(muted)),
+        );
+        body = body.child(
             div()
                 .flex()
                 .flex_none()
@@ -158,45 +186,99 @@ impl Main {
                 "Waiting for your review",
                 PrFilter::ReviewRequested,
                 "o-review",
+                "Nobody is waiting on you.",
             ),
-            ("Your open pull requests", PrFilter::Created, "o-mine"),
+            (
+                "Your pull requests",
+                PrFilter::Created,
+                "o-mine",
+                "You have no open pull requests.",
+            ),
         ];
-        for (heading, filter, id) in sections {
+        for (heading, filter, id, none) in sections {
             let items: Vec<WorkItem> = self
                 .store
                 .pulls
                 .get(&filter)
-                .map(|p| p.items.iter().take(6).cloned().collect())
+                .map(|p| p.items.iter().take(5).cloned().collect())
                 .unwrap_or_default();
             let mut section = card()
                 .flex_none()
                 .pb(px(6.))
                 .child(label(heading.to_uppercase()));
             if items.is_empty() {
-                section = section.child(muted("Nothing here.").px(px(12.)).py(px(8.)));
+                section = section.child(muted(none).px(px(12.)).py(px(8.)));
             }
             for (index, item) in items.into_iter().enumerate() {
                 section = section.child(self.item_row((id, index), item, cx, true));
             }
             body = body.child(section);
         }
-        let runs: Vec<Run> = self
+        let failures: Vec<Run> = self
             .store
             .runs
             .iter()
-            .filter(|r| r.state() == RunState::Failure || r.state().active())
-            .take(6)
+            .filter(|r| r.state() == RunState::Failure)
+            .take(5)
             .cloned()
             .collect();
-        if !runs.is_empty() {
+        if !failures.is_empty() {
             let mut section = card()
                 .flex_none()
                 .pb(px(6.))
-                .child(label("FAILING AND RUNNING"));
-            for (index, run) in runs.into_iter().enumerate() {
+                .child(label("RECENT FAILED WORKFLOWS"));
+            for (index, run) in failures.into_iter().enumerate() {
                 section = section.child(self.run_row(("o-run", index), run, cx, true));
             }
             body = body.child(section);
+        }
+        let repos: Vec<Repo> = self.store.repos.iter().take(6).cloned().collect();
+        if !repos.is_empty() {
+            let mut grid = div().flex().flex_none().flex_wrap().gap(px(12.));
+            for (index, repo) in repos.into_iter().enumerate() {
+                let name = repo.full_name.clone();
+                grid = grid.child(
+                    self.pressable(("o-repo", index), cx, move |this, _, cx| {
+                        this.open_repo(&name, RepoTab::Code, cx)
+                    })
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(270.))
+                    .gap(px(5.))
+                    .p(px(14.))
+                    .rounded(px(14.))
+                    .bg(rgb(t.card))
+                    .border_1()
+                    .border_color(rgba(t.line))
+                    .hover(|d| d.border_color(rgba(t.line_2)))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(repo.full_name.clone()),
+                    )
+                    .child(muted(repo.description.clone()).truncate())
+                    .child(faint(format!(
+                        "{}★ {} · {} open PRs · pushed {}",
+                        repo.language
+                            .as_ref()
+                            .map(|l| format!("{l} · "))
+                            .unwrap_or_default(),
+                        repo.stars,
+                        repo.open_prs,
+                        ago(repo.pushed_at)
+                    ))),
+                );
+            }
+            body = body
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Recently active repositories"),
+                )
+                .child(grid);
         }
         body.into_any_element()
     }
@@ -204,7 +286,16 @@ impl Main {
     pub(super) fn repositories_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = th();
         let search = self.search_text(cx).to_lowercase();
-        let repos: Vec<Repo> = self
+        let mut owners: Vec<String> = self
+            .store
+            .repos
+            .iter()
+            .filter_map(|r| r.full_name.split_once('/').map(|p| p.0.to_string()))
+            .collect();
+        owners.sort_by_key(|o| o.to_lowercase());
+        owners.dedup();
+        let owner = self.repo_owner.clone().filter(|o| owners.contains(o));
+        let mut repos: Vec<Repo> = self
             .store
             .repos
             .iter()
@@ -212,9 +303,58 @@ impl Main {
                 r.full_name.to_lowercase().contains(&search)
                     || r.description.to_lowercase().contains(&search)
             })
-            .take(200)
+            .filter(|r| {
+                owner
+                    .as_ref()
+                    .is_none_or(|o| r.full_name.split_once('/').is_some_and(|p| p.0 == o))
+            })
             .cloned()
             .collect();
+        match self.settings.repo_sort {
+            1 => repos.sort_by_key(|r| r.name().to_lowercase()),
+            2 => repos.sort_by_key(|r| std::cmp::Reverse(r.stars)),
+            3 => repos.sort_by_key(|r| std::cmp::Reverse(r.open_prs)),
+            _ => {}
+        }
+        repos.truncate(200);
+        let sort_names = ["Recent Activity", "Name", "Stars", "Open Pull Requests"];
+        let sorts = sort_names
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                self.menu_row(
+                    ("repo-sort", index),
+                    usize::from(self.settings.repo_sort) == index,
+                    name,
+                    cx,
+                    move |this, _, _| {
+                        this.settings.repo_sort = index as u8;
+                        this.save_settings();
+                    },
+                )
+            })
+            .collect();
+        let chosen_sort = sort_names[usize::from(self.settings.repo_sort).min(3)];
+        let sort = self.drop_down("repo-sort", Btn::new(chosen_sort).icon("list"), sorts, cx);
+        let mut choices = vec![self.menu_row(
+            "owner-all",
+            owner.is_none(),
+            "All owners",
+            cx,
+            |this, _, _| this.repo_owner = None,
+        )];
+        for (index, name) in owners.into_iter().enumerate() {
+            let on = owner.as_ref() == Some(&name);
+            choices.push(self.menu_row(
+                ("owner", index),
+                on,
+                name.clone(),
+                cx,
+                move |this, _, _| this.repo_owner = Some(name.clone()),
+            ));
+        }
+        let text = owner.clone().unwrap_or_else(|| "All owners".into());
+        let owner_pick = self.drop_down("repo-owner", Btn::new(text).icon("user"), choices, cx);
         let empty_text = if self.refreshing {
             "Loading…"
         } else {
@@ -298,6 +438,8 @@ impl Main {
                     .border_b_1()
                     .border_color(rgba(t.line))
                     .child(div().flex_1().child(title("Repositories")))
+                    .child(owner_pick)
+                    .child(sort)
                     .child(div().w(px(280.)).child(Input::new(&self.fields.search))),
             )
             .child(list)
@@ -461,6 +603,12 @@ impl Main {
             .min_h_0()
             .gap(px(10.))
             .overflow_x_scroll();
+        let targets: Vec<(Option<String>, String)> = board
+            .columns
+            .iter()
+            .map(|c| (Some(c.id.clone()), c.name.clone()))
+            .chain([(None, "No Status".to_string())])
+            .collect();
         let mut card_index = 0;
         for (column, (option, name, color)) in columns.into_iter().enumerate() {
             let cards: Vec<ProjectCard> = board
@@ -480,7 +628,8 @@ impl Main {
                 .overflow_y_scroll();
             let count = cards.len();
             for item in cards {
-                stack = stack.child(self.board_card(card_index, item, movable, cx));
+                let moves = movable.then(|| (id.to_string(), targets.clone()));
+                stack = stack.child(self.board_card(card_index, item, moves, cx));
                 card_index += 1;
             }
             let project = id.to_string();
@@ -524,10 +673,34 @@ impl Main {
         &mut self,
         index: usize,
         card: ProjectCard,
-        movable: bool,
+        moves: Option<(String, Vec<Target>)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = th();
+        let movable = moves.is_some();
+        let status = card.status.clone();
+        let choosing = self.moving_card.as_ref() == Some(&card.id);
+        // The columns a card can be sent to, opened with a right click.
+        let choices = moves.filter(|_| choosing).map(|(project, targets)| {
+            let mut row = div().flex().flex_wrap().gap(px(5.)).child(faint("Move to"));
+            for (target, (option, name)) in targets.into_iter().enumerate() {
+                if option == status {
+                    continue;
+                }
+                let (project, id) = (project.clone(), card.id.clone());
+                row = row.child(self.button(
+                    ("move-to", index * 100 + target),
+                    Btn::new(name),
+                    cx,
+                    move |this, _, cx| {
+                        this.moving_card = None;
+                        this.move_card(&project, &id, option.clone(), cx);
+                    },
+                ));
+            }
+            row
+        });
+        let pressed = card.id.clone();
         let item = card.item;
         let dragged = DraggedCard {
             id: card.id,
@@ -553,7 +726,15 @@ impl Main {
         .bg(rgba(t.raise))
         .hover(|d| d.bg(rgba(t.raise_2)))
         .when(movable, |d| {
-            d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            d.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    let open = this.moving_card.as_ref() == Some(&pressed);
+                    this.moving_card = (!open).then(|| pressed.clone());
+                    cx.notify();
+                }),
+            )
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
         })
         .child(
             div()
@@ -577,6 +758,7 @@ impl Main {
                         .map(|l| label_chip(&l.name, &l.color)),
                 ),
         )
+        .children(choices)
         .into_any_element()
     }
 
@@ -616,6 +798,13 @@ impl Main {
                                 .bg(rgb(t.green)),
                         ),
                 );
+            let having = |kind| board.cards.iter().filter(|c| c.item.kind == kind).count();
+            progress = progress.child(muted(format!(
+                "{} pull requests · {} issues · {} drafts",
+                having(ItemKind::PullRequest),
+                having(ItemKind::Issue),
+                total - having(ItemKind::PullRequest) - having(ItemKind::Issue),
+            )));
             let mut counts = div().flex().flex_wrap().gap(px(8.));
             for column in &board.columns {
                 let n = board

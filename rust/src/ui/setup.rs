@@ -34,17 +34,14 @@ impl Main {
             .w(px(440.))
             .p(px(24.))
             .gap(px(12.))
+            .justify_center()
             .items_center()
-            .child(icon("github", 36., t.text))
             .child(
                 div()
                     .font_family("Inter Display")
-                    .text_size(px(22.))
-                    .child("PRimeRust"),
+                    .text_size(px(20.))
+                    .child("Connect to GitHub"),
             );
-        body = body.child(
-            muted("Your pull requests, reviews, Actions and releases in one window.").text_center(),
-        );
         if let Some(message) = &self.sign_in.message {
             body = body.child(problem(message).w_full());
         }
@@ -118,7 +115,11 @@ impl Main {
                         .flex()
                         .w_full()
                         .gap(px(8.))
-                        .child(div().flex_1().child(Input::new(&self.fields.token)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&self.fields.token).mask_toggle()),
+                        )
                         .child(token),
                 )
                 .child(new_token);
@@ -149,7 +150,52 @@ impl Main {
                 },
             ));
         }
-        frame.child(body)
+        frame.child(
+            div()
+                .flex()
+                .items_stretch()
+                .gap(px(12.))
+                .child(Self::introduction())
+                .child(body),
+        )
+    }
+
+    /// What the app is for, beside the ways to sign in. Dark in both appearances, like the icon.
+    fn introduction() -> Div {
+        let feature = |image: &str, color: u32, text: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon(image, 15., color))
+                .child(text)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .w(px(320.))
+            .p(px(30.))
+            .gap(px(14.))
+            .rounded(px(14.))
+            .bg(rgb(0x1c1e33))
+            .text_color(rgb(0xffffff))
+            .child(icon("github", 40., 0xffffff))
+            .child(
+                div()
+                    .font_family("Inter Display")
+                    .text_size(px(22.))
+                    .child("Welcome to PRimeRust"),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0xb9bbc9))
+                    .child("GitHub, in one Mac app."),
+            )
+            .child(feature("pr", 0x4ade80, "Review and merge pull requests"))
+            .child(feature("inbox", 0xf87171, "Keep up with your inbox"))
+            .child(feature("play", 0xfb923c, "Watch workflow runs"))
+            .child(feature("board", 0xf472b6, "Plan with project boards"))
     }
 
     fn setting(name: &str, control: impl IntoElement) -> Div {
@@ -266,6 +312,44 @@ impl Main {
             |this, _, _| this.settings_open = false,
         );
         let status = self.updater.label();
+        let shown = self.settings_tab;
+        let tabs = self.segments(
+            "settings-tab",
+            &[(0u8, "General"), (1, "Account"), (2, "Updates")],
+            shown,
+            cx,
+            |this, tab, _, _| this.settings_tab = tab,
+        );
+        let page = div().flex().flex_col().gap(px(12.)).min_h(px(190.));
+        let page = match shown {
+            0 => page
+                .child(Self::setting("Refresh every", interval))
+                .child(Self::setting("Appearance", appearance))
+                .child(Self::setting("Notifications", notifications))
+                .child(Self::setting("Open at login", login))
+                .child(faint(crate::mac::login_note())),
+            1 => {
+                let account = self.store.viewer.as_ref().map_or_else(
+                    || "Not signed in".to_string(),
+                    |v| format!("Signed in as {}", v.login),
+                );
+                page.child(muted(account))
+                    .child(Self::setting("Stay signed in", stay))
+                    .children(sign_out.map(|b| div().flex().child(b)))
+            }
+            _ => page
+                .child(Self::setting("Check for updates automatically", automatic))
+                .child(Self::setting(
+                    &format!("Version {}", update::VERSION),
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(check)
+                        .children(notes)
+                        .children(install),
+                ))
+                .when(!status.is_empty(), |d| d.child(faint(status))),
+        };
         div()
             .absolute()
             .top_0()
@@ -283,31 +367,10 @@ impl Main {
                     .gap(px(12.))
                     .shadow_lg()
                     .child(title("Settings"))
-                    .child(Self::setting("Refresh every", interval))
-                    .child(Self::setting("Appearance", appearance))
-                    .child(Self::setting("Notifications", notifications))
-                    .child(Self::setting("Open at login", login))
-                    .child(faint(crate::mac::login_note()))
-                    .child(Self::setting("Stay signed in", stay))
-                    .child(Self::setting("Check for updates automatically", automatic))
-                    .child(Self::setting(
-                        &format!("Version {}", update::VERSION),
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(check)
-                            .children(notes)
-                            .children(install),
-                    ))
-                    .when(!status.is_empty(), |d| d.child(faint(status)))
+                    .child(div().flex().child(tabs))
+                    .child(page)
                     .child(div().h(px(1.)).bg(rgba(t.line)))
-                    .child(
-                        div()
-                            .flex()
-                            .children(sign_out)
-                            .child(div().flex_1())
-                            .child(close),
-                    ),
+                    .child(div().flex().child(div().flex_1()).child(close)),
             )
             .into_any_element()
     }

@@ -63,6 +63,8 @@ pub struct Fields {
     pub reply: Entity<TextareaState>,
     pub quick: Entity<InputState>,
     pub filter_files: Entity<InputState>,
+    /// The sidebar's repository filter.
+    pub filter_repos: Entity<InputState>,
     /// The filters of a repository's Pull Requests and Issues tabs.
     pub author: Entity<InputState>,
     pub assignee: Entity<InputState>,
@@ -86,6 +88,7 @@ impl Fields {
             reply: cx.new(|cx| TextareaState::new(window, cx).placeholder("Write a comment")),
             quick: line("Jump to a repository, pull request or issue…", window, cx),
             filter_files: line("Filter files", window, cx),
+            filter_repos: line("Filter repositories", window, cx),
             author: line("Author", window, cx),
             assignee: line("Assignee", window, cx),
             label: line("Label", window, cx),
@@ -105,7 +108,11 @@ pub fn set_area(field: &Entity<TextareaState>, value: &str, window: &mut Window,
 
 impl Main {
     pub fn subscribe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for field in [&self.fields.search, &self.fields.filter_files] {
+        for field in [
+            &self.fields.search,
+            &self.fields.filter_files,
+            &self.fields.filter_repos,
+        ] {
             cx.subscribe_in(field, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -260,6 +267,19 @@ impl Main {
             cx.stop_propagation();
             cx.notify();
             return;
+        }
+        if command && key == "enter" && self.sheet.is_none() {
+            let writing = self
+                .fields
+                .comment
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            if let (true, Some(item)) = (writing, self.shown_detail().map(|d| d.item.clone())) {
+                self.post_comment(item, window, cx);
+                cx.stop_propagation();
+                return;
+            }
         }
         let handled = match key {
             "escape" => {
@@ -445,194 +465,195 @@ impl Main {
                 .aria_label(if pinned { "Unpin" } else { "Pin" })
                 .child(icon(if pinned { "close" } else { "plus" }, 12., t.text_3)),
             );
-        self.side_row(id, "repo", name, count, Selection::Repo(name.into()), cx)
+        // Pinned ones have no owner heading, but their names are what matter in a narrow column.
+        let short = name.split_once('/').map_or(name, |p| p.1);
+        self.side_row(id, "repo", short, count, Selection::Repo(name.into()), cx)
             .group("side-repo")
             .child(pin)
             .into_any_element()
+    }
+
+    /// A sidebar heading that folds what is under it. Says whether that is to be shown.
+    fn section(
+        &self,
+        rows: &mut Vec<AnyElement>,
+        name: &str,
+        starts_folded: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // `folded` records the headings that are not as they start.
+        let folded = self.settings.folded.iter().any(|f| f == name) != starts_folded;
+        let name = SharedString::from(name.to_string());
+        let heading = name.clone();
+        rows.push(
+            self.pressable(name.clone(), cx, move |this, _, _| {
+                let changed = &mut this.settings.folded;
+                match changed.iter().position(|f| f.as_str() == name.as_ref()) {
+                    Some(at) => {
+                        changed.remove(at);
+                    }
+                    None => changed.push(name.to_string()),
+                }
+                this.save_settings();
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(label(heading).flex_1())
+            .child(icon(
+                if folded { "right" } else { "chevron" },
+                10.,
+                th().text_3,
+            ))
+            .into_any_element(),
+        );
+        !folded
+    }
+
+    /// The tabs of the repository on show, under its row.
+    fn repo_tab_rows(&self, rows: &mut Vec<AnyElement>, name: &str, cx: &mut Context<Self>) {
+        if self.location.selection != Selection::Repo(name.into()) {
+            return;
+        }
+        let t = th();
+        for (index, tab) in crate::app::state::RepoTab::ALL.into_iter().enumerate() {
+            let repo = name.to_string();
+            let chosen = self.location.repo_tab == tab;
+            rows.push(
+                self.pressable(("side-tab", index), cx, move |this, _, cx| {
+                    this.open_repo(&repo, tab, cx)
+                })
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(24.))
+                .pl(px(30.))
+                .rounded(px(7.))
+                .text_size(px(12.))
+                .text_color(rgb(if chosen { t.text } else { t.text_2 }))
+                .when(chosen, |d| d.bg(rgba(t.raise_2)))
+                .hover(|d| d.bg(rgba(t.raise_2)))
+                .child(tab.title())
+                .into_any_element(),
+            );
+        }
     }
 
     fn sidebar(&mut self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = th();
         let number = |n: i64| if n > 0 { n.to_string() } else { String::new() };
         let mut rows: Vec<AnyElement> = Vec::new();
-        let area = self.location.selection.area();
-        match area {
-            Area::Activity => {
-                rows.push(
-                    self.side_row(
-                        "overview",
-                        "home",
-                        "Overview",
-                        String::new(),
-                        Selection::Overview,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-                rows.push(
-                    self.side_row(
-                        "inbox",
-                        "inbox",
-                        "Notifications",
-                        number(self.store.unread() as i64),
-                        Selection::Inbox,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-                rows.push(label("PULL REQUESTS").into_any_element());
-                for (index, filter) in PrFilter::ALL.into_iter().enumerate() {
-                    let count = self.store.pulls.get(&filter).map_or(0, ItemPages::count);
-                    let image = ["eye", "user", "clock", "folder", "comment"][index];
-                    rows.push(
-                        self.side_row(
-                            ("pulls", index),
-                            image,
-                            filter.title(),
-                            number(count),
-                            Selection::Pulls(filter),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
-                let mut busy: Vec<(String, usize)> = Vec::new();
-                let mut seen = std::collections::HashSet::new();
-                for item in self.store.pulls.values().flat_map(|p| &p.items) {
-                    if !seen.insert(item.id.as_str()) {
-                        continue;
-                    }
-                    match busy.iter_mut().find(|b| b.0 == item.repo) {
-                        Some(found) => found.1 += 1,
-                        None => busy.push((item.repo.clone(), 1)),
-                    }
-                }
-                busy.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                if !busy.is_empty() {
-                    rows.push(label("BY REPOSITORY").into_any_element());
-                }
-                for (index, (repo, count)) in busy.into_iter().take(8).enumerate() {
-                    let name = repo.clone();
-                    let chosen = self.location.pr_repo.as_ref() == Some(&repo);
-                    rows.push(
-                        self.pressable(("by-repo", index), cx, move |this, _, cx| {
-                            this.show(Selection::Pulls(PrFilter::Involved), cx);
-                            let mut location = this.location.clone();
-                            location.pr_repo = Some(name.clone());
-                            this.go(location, cx);
-                        })
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(8.))
-                        .h(px(28.))
-                        .px(px(9.))
-                        .rounded(px(8.))
-                        .when(chosen, |d| d.bg(rgba(t.raise_2)))
-                        .hover(|d| d.bg(rgba(t.raise_2)))
-                        .child(icon("repo", 13., t.text_3))
-                        .child(div().flex_1().min_w_0().truncate().child(repo))
-                        .child(faint(count.to_string()))
-                        .into_any_element(),
-                    );
-                }
-                rows.push(label("ISSUES").into_any_element());
-                rows.push(
-                    self.side_row(
-                        "issues",
-                        "issue",
-                        "Assigned to Me",
-                        number(self.store.issues.count()),
-                        Selection::Issues,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
+        rows.push(
+            self.side_row(
+                "overview",
+                "home",
+                "Overview",
+                String::new(),
+                Selection::Overview,
+                cx,
+            )
+            .into_any_element(),
+        );
+        rows.push(
+            self.side_row(
+                "inbox",
+                "inbox",
+                "Notifications",
+                number(self.store.unread() as i64),
+                Selection::Inbox,
+                cx,
+            )
+            .into_any_element(),
+        );
+        rows.push(label("PULL REQUESTS").into_any_element());
+        for (index, filter) in PrFilter::ALL.into_iter().enumerate() {
+            let count = self.store.pulls.get(&filter).map_or(0, ItemPages::count);
+            let image = ["eye", "user", "clock", "folder", "comment"][index];
+            rows.push(
+                self.side_row(
+                    ("pulls", index),
+                    image,
+                    filter.title(),
+                    number(count),
+                    Selection::Pulls(filter),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        let mut busy: Vec<(String, usize)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in self.store.pulls.values().flat_map(|p| &p.items) {
+            if !seen.insert(item.id.as_str()) {
+                continue;
             }
-            Area::Code => {
-                rows.push(
-                    self.side_row(
-                        "repositories",
-                        "repo",
-                        "All Repositories",
-                        number(self.store.repos.len() as i64),
-                        Selection::Repositories,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-                rows.push(label("WORKFLOWS").into_any_element());
-                for (index, filter) in RunFilter::ALL.into_iter().enumerate() {
-                    let count = self
-                        .store
-                        .runs
-                        .iter()
-                        .filter(|r| filter != RunFilter::All && filter.includes(r))
-                        .count();
-                    rows.push(
-                        self.side_row(
-                            ("runs", index),
-                            "bolt",
-                            filter.title(),
-                            number(count as i64),
-                            Selection::Runs(filter),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
-                // The repositories with something going on, then the most recently pushed.
-                let mut troubled: Vec<(String, RunState)> = Vec::new();
-                for run in &self.store.runs {
-                    if (run.state() == RunState::Failure || run.state().active())
-                        && !troubled.iter().any(|t| t.0 == run.repo())
-                    {
-                        troubled.push((run.repo().to_string(), run.state()));
-                    }
-                }
-                if !troubled.is_empty() {
-                    rows.push(label("FAILING OR RUNNING").into_any_element());
-                    for (index, (repo, state)) in troubled.into_iter().take(5).enumerate() {
-                        let name = repo.clone();
-                        rows.push(
-                            self.pressable(("troubled", index), cx, move |this, _, cx| {
-                                this.open_repo(&name, crate::app::state::RepoTab::Actions, cx)
-                            })
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(8.))
-                            .h(px(28.))
-                            .px(px(9.))
-                            .rounded(px(8.))
-                            .hover(|d| d.bg(rgba(t.raise_2)))
-                            .child(dot(run_color(state)))
-                            .child(div().flex_1().min_w_0().truncate().child(repo))
-                            .into_any_element(),
-                        );
-                    }
-                }
-                let pinned = self.settings.pinned.clone();
-                if !pinned.is_empty() {
-                    rows.push(label("PINNED").into_any_element());
-                    for (index, name) in pinned.iter().enumerate() {
-                        rows.push(self.repo_side_row(("pinned", index), name, true, cx));
-                    }
-                }
-                rows.push(label("RECENT REPOSITORIES").into_any_element());
-                let recent: Vec<String> = self
-                    .store
-                    .repos
-                    .iter()
-                    .filter(|r| !r.archived && !pinned.contains(&r.full_name))
-                    .take(8)
-                    .map(|r| r.full_name.clone())
-                    .collect();
-                for (index, name) in recent.iter().enumerate() {
-                    rows.push(self.repo_side_row(("recent", index), name, false, cx));
-                }
+            match busy.iter_mut().find(|b| b.0 == item.repo) {
+                Some(found) => found.1 += 1,
+                None => busy.push((item.repo.clone(), 1)),
             }
-            Area::Projects => {
+        }
+        busy.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        if busy.is_empty() || !self.section(&mut rows, "BY REPOSITORY", false, cx) {
+            busy.clear();
+        }
+        for (index, (repo, count)) in busy.into_iter().take(8).enumerate() {
+            let name = repo.clone();
+            let chosen = self.location.pr_repo.as_ref() == Some(&repo);
+            rows.push(
+                self.pressable(("by-repo", index), cx, move |this, _, cx| {
+                    this.show(Selection::Pulls(PrFilter::Involved), cx);
+                    let mut location = this.location.clone();
+                    location.pr_repo = Some(name.clone());
+                    this.go(location, cx);
+                })
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .h(px(28.))
+                .px(px(9.))
+                .rounded(px(8.))
+                .when(chosen, |d| d.bg(rgba(t.raise_2)))
+                .hover(|d| d.bg(rgba(t.raise_2)))
+                .child(icon("repo", 13., t.text_3))
+                .child(
+                    div().flex_1().min_w_0().truncate().child(
+                        repo.split_once('/')
+                            .map_or(repo.clone(), |p| p.1.to_string()),
+                    ),
+                )
+                .child(faint(count.to_string()))
+                .into_any_element(),
+            );
+        }
+        rows.push(label("ISSUES").into_any_element());
+        rows.push(
+            self.side_row(
+                "issues",
+                "issue",
+                "Assigned to Me",
+                number(self.store.issues.count()),
+                Selection::Issues,
+                cx,
+            )
+            .into_any_element(),
+        );
+        for (heading, closed, id) in [
+            ("PROJECTS", false, "project"),
+            ("CLOSED PROJECTS", true, "closed"),
+        ] {
+            let found: Vec<(String, String, i64)> = self
+                .store
+                .projects
+                .iter()
+                .filter(|p| p.closed == closed)
+                .map(|p| (p.id.clone(), p.title.clone(), p.item_count))
+                .collect();
+            // Projects keeps its heading even with none open, to reach the page by.
+            if (closed && found.is_empty()) || !self.section(&mut rows, heading, closed, cx) {
+                continue;
+            }
+            if !closed {
                 rows.push(
                     self.side_row(
                         "all-projects",
@@ -644,27 +665,147 @@ impl Main {
                     )
                     .into_any_element(),
                 );
-                rows.push(label("OPEN").into_any_element());
-                let open: Vec<(String, String, i64)> = self
-                    .store
-                    .projects
-                    .iter()
-                    .filter(|p| !p.closed)
-                    .map(|p| (p.id.clone(), p.title.clone(), p.item_count))
-                    .collect();
-                for (index, (id, name, count)) in open.into_iter().enumerate() {
-                    rows.push(
-                        self.side_row(
-                            ("project", index),
-                            "board",
-                            &name,
-                            number(count),
-                            Selection::Project(id),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
+            }
+            for (index, (project, name, count)) in found.into_iter().enumerate() {
+                rows.push(
+                    self.side_row(
+                        (id, index),
+                        "board",
+                        &name,
+                        number(count),
+                        Selection::Project(project),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        rows.push(
+            self.side_row(
+                "repositories",
+                "repo",
+                "All Repositories",
+                number(self.store.repos.len() as i64),
+                Selection::Repositories,
+                cx,
+            )
+            .into_any_element(),
+        );
+        let workflows = self.section(&mut rows, "WORKFLOWS", false, cx);
+        for (index, filter) in RunFilter::ALL.into_iter().enumerate() {
+            if !workflows {
+                break;
+            }
+            let count = self
+                .store
+                .runs
+                .iter()
+                .filter(|r| filter != RunFilter::All && filter.includes(r))
+                .count();
+            rows.push(
+                self.side_row(
+                    ("runs", index),
+                    "bolt",
+                    filter.title(),
+                    number(count as i64),
+                    Selection::Runs(filter),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        // The repositories with something going on, then the most recently pushed.
+        let mut troubled: Vec<(String, RunState)> = Vec::new();
+        for run in &self.store.runs {
+            if (run.state() == RunState::Failure || run.state().active())
+                && !troubled.iter().any(|t| t.0 == run.repo())
+            {
+                troubled.push((run.repo().to_string(), run.state()));
+            }
+        }
+        if !troubled.is_empty() && self.section(&mut rows, "FAILING OR RUNNING", false, cx) {
+            for (index, (repo, state)) in troubled.into_iter().take(5).enumerate() {
+                let name = repo.clone();
+                rows.push(
+                    self.pressable(("troubled", index), cx, move |this, _, cx| {
+                        this.open_repo(&name, crate::app::state::RepoTab::Actions, cx)
+                    })
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .px(px(9.))
+                    .rounded(px(8.))
+                    .hover(|d| d.bg(rgba(t.raise_2)))
+                    .child(dot(run_color(state)))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            repo.split_once('/')
+                                .map_or(repo.clone(), |p| p.1.to_string()),
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        rows.push(
+            div()
+                .flex_none()
+                .pt(px(8.))
+                .child(gpui_kit::component::input::Input::new(
+                    &self.fields.filter_repos,
+                ))
+                .into_any_element(),
+        );
+        let filter = self.fields.filter_repos.read(cx).value().to_lowercase();
+        let pinned = self.settings.pinned.clone();
+        let shown: Vec<&String> = pinned
+            .iter()
+            .filter(|p| p.to_lowercase().contains(&filter))
+            .collect();
+        if !shown.is_empty() && self.section(&mut rows, "PINNED", false, cx) {
+            for (index, name) in shown.into_iter().enumerate() {
+                rows.push(self.repo_side_row(("pinned", index), name, true, cx));
+                self.repo_tab_rows(&mut rows, name, cx);
+            }
+        }
+        // Every repository, under its owner: one's own first, then the rest by name.
+        let me = self
+            .store
+            .viewer
+            .as_ref()
+            .map_or(String::new(), |v| v.login.clone());
+        let mut owners: Vec<(String, Vec<String>)> = Vec::new();
+        for repo in &self.store.repos {
+            let name = &repo.full_name;
+            if pinned.contains(name) || !name.to_lowercase().contains(&filter) {
+                continue;
+            }
+            let owner = name.split_once('/').map_or("", |p| p.0);
+            match owners.iter_mut().find(|o| o.0 == owner) {
+                Some(found) => found.1.push(name.clone()),
+                None => owners.push((owner.to_string(), vec![name.clone()])),
+            }
+        }
+        owners.sort_by_key(|o| (o.0 != me, o.0.to_lowercase()));
+        if owners.is_empty() && !filter.is_empty() {
+            rows.push(
+                faint("No matching repository")
+                    .px(px(12.))
+                    .into_any_element(),
+            );
+        }
+        let mut index = 0;
+        for (owner, mut names) in owners {
+            if !self.section(&mut rows, &owner.to_uppercase(), false, cx) {
+                continue;
+            }
+            names.sort_by_key(|n| n.to_lowercase());
+            for name in names {
+                rows.push(self.repo_side_row(("repo", index), &name, false, cx));
+                self.repo_tab_rows(&mut rows, &name, cx);
+                index += 1;
             }
         }
         let viewer = self.store.viewer.clone().unwrap_or_default();
@@ -673,7 +814,7 @@ impl Main {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if narrow { 178. } else { 210. }))
+            .w(px(if narrow { 215. } else { 250. }))
             .border_r_1()
             .border_color(rgba(t.line))
             .child(
@@ -900,6 +1041,7 @@ impl Render for Main {
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
                 this.settings_open = true;
+                this.settings_tab = 2;
                 this.check_for_updates(true, cx);
             }))
             .relative()

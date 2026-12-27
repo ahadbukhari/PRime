@@ -147,6 +147,26 @@ impl Main {
             cx,
             move |this, window, cx| this.quote(&body, window, cx),
         );
+        let text = comment.body.clone();
+        let copy_text = self.button(
+            ("copy-text", key),
+            Btn::square("copy", "Copy text").enabled(!text.is_empty()),
+            cx,
+            move |this, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                this.toast("Text copied.", cx);
+            },
+        );
+        let link = comment.url.clone();
+        let copy_link = self.button(
+            ("copy-link", key),
+            Btn::square("tag", "Copy link").enabled(!link.is_empty()),
+            cx,
+            move |this, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                this.toast("Link copied.", cx);
+            },
+        );
         let url = comment.url.clone();
         let open = self.button(
             ("open-comment", key),
@@ -173,6 +193,8 @@ impl Main {
                     .children(verdict.map(|v| chip(v.0, Some(v.1))))
                     .child(div().flex_1())
                     .child(quote)
+                    .child(copy_text)
+                    .child(copy_link)
                     .child(open),
             )
             .map(|d| {
@@ -407,6 +429,60 @@ impl Main {
             .into_any_element()
     }
 
+    pub(super) fn post_comment(
+        &mut self,
+        item: WorkItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body = self.fields.comment.read(cx).value().trim().to_string();
+        if body.is_empty() || self.writing {
+            return;
+        }
+        let id = item.id.clone();
+        let handle = window.window_handle();
+        self.write(
+            cx,
+            "Comment posted.",
+            move |c| c.post_comment(&item, &body),
+            move |this, cx| {
+                let field = this.fields.comment.clone();
+                cx.defer(move |cx| {
+                    let _ =
+                        handle.update(cx, |_, window, cx| super::set_area(&field, "", window, cx));
+                });
+                this.load_detail(&id, true, cx);
+            },
+        );
+    }
+
+    /// How much was said, committed and by how many.
+    fn summary(detail: &ItemDetail) -> String {
+        let (mut comments, mut commits) = (0, 0);
+        for entry in &detail.timeline {
+            match entry {
+                Entry::Comment(c) => {
+                    comments += usize::from(!c.body.is_empty())
+                        + c.threads.iter().map(|t| t.comments.len()).sum::<usize>();
+                }
+                Entry::Thread(t) => comments += t.comments.len(),
+                Entry::Commit(_) => commits += 1,
+                Entry::Event(_) => {}
+            }
+        }
+        let counted = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let mut parts = vec![counted(comments, "comment")];
+        if detail.item.kind == ItemKind::PullRequest {
+            parts.push(counted(commits, "commit"));
+        }
+        if !detail.participants.is_empty() {
+            parts.push(counted(detail.participants.len(), "participant"));
+        }
+        let partial = detail.truncated || detail.unloaded_threads > 0;
+        let tail = if partial { " in what’s loaded" } else { "" };
+        format!("{}{tail}", parts.join(" · "))
+    }
+
     /// The box for a new comment, and what can be said with it.
     fn composer(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> AnyElement {
         let item = detail.item.clone();
@@ -437,6 +513,32 @@ impl Main {
                 .h(px(100.))
                 .into_any_element()
         };
+        let formats = [
+            ("bold", "Bold", "**bold text**"),
+            ("code-mark", "Code", "`code`"),
+            ("quote-mark", "Quote", "\n> quote"),
+            ("task-mark", "Task List", "\n- [ ] task"),
+        ]
+        .into_iter()
+        .map(|(id, name, text)| {
+            self.button(id, Btn::new(name), cx, move |this, window, cx| {
+                let written = this.fields.comment.read(cx).value().to_string();
+                // Lines of their own don't need one before them in an empty box.
+                let text = if written.is_empty() {
+                    text.trim_start()
+                } else {
+                    text
+                };
+                super::set_area(
+                    &this.fields.comment,
+                    &format!("{written}{text}"),
+                    window,
+                    cx,
+                );
+                this.diff.preview = false;
+            })
+        })
+        .collect::<Vec<_>>();
         let mut actions = div().flex().flex_wrap().justify_end().gap(px(8.));
         if item.state != ItemState::Merged {
             let open = item.state == ItemState::Open;
@@ -512,31 +614,19 @@ impl Main {
             "comment",
             Btn::new("Comment").primary().busy(self.writing),
             cx,
-            move |this, window, cx| {
-                let body = this.fields.comment.read(cx).value().trim().to_string();
-                if body.is_empty() {
-                    return;
-                }
-                let (item, id) = (subject.clone(), subject.id.clone());
-                let handle = window.window_handle();
-                this.write(
-                    cx,
-                    "Comment posted.",
-                    move |c| c.post_comment(&item, &body),
-                    move |this, cx| {
-                        let field = this.fields.comment.clone();
-                        cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, cx| {
-                                super::set_area(&field, "", window, cx)
-                            });
-                        });
-                        this.load_detail(&id, true, cx);
-                    },
-                );
-            },
+            move |this, window, cx| this.post_comment(subject.clone(), window, cx),
         ));
         panel()
-            .child(div().flex().child(modes))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(modes)
+                    .child(div().flex_1())
+                    .children(formats),
+            )
             .child(body)
             .child(actions)
             .into_any_element()
@@ -548,9 +638,10 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut rows: Vec<AnyElement> = vec![self
-            .comment_card(&detail.opening, true, cx)
-            .into_any_element()];
+        let mut rows: Vec<AnyElement> = vec![self.people_card(detail, cx).into_any_element()];
+        if !detail.checks.is_empty() {
+            rows.push(self.checks_card(detail, cx).into_any_element());
+        }
         let shown = self.settings.conversation_filter;
         let choice = self.segments(
             "conversation-filter",
@@ -562,7 +653,20 @@ impl Main {
                 this.save_settings();
             },
         );
-        rows.push(div().flex().child(choice).into_any_element());
+        rows.push(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(muted(Self::summary(detail)).flex_1().min_w_0())
+                .child(choice)
+                .into_any_element(),
+        );
+        rows.push(
+            self.comment_card(&detail.opening, true, cx)
+                .into_any_element(),
+        );
         if detail.truncated {
             let id = detail.item.id.clone();
             rows.push(

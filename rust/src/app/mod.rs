@@ -85,12 +85,20 @@ pub struct Main {
     pub menu_key: Option<String>,
     /// Threads folded the other way from how they start: open, or shut once resolved.
     pub open_threads: HashSet<String>,
+    /// Items whose checks were folded or unfolded by hand.
+    pub toggled_checks: HashSet<String>,
     pub sheet: Option<Sheet>,
     /// Goes up with every dialog, so that late answers find the right one.
     pub sheet_serial: u64,
     /// The project page shows its Overview instead of its board.
     pub project_overview: bool,
     pub runs_failed_only: bool,
+    /// The repositories page shows only this account's.
+    pub repo_owner: Option<String>,
+    /// General, Account or Updates.
+    pub settings_tab: u8,
+    /// The project card whose "Move to" list is open.
+    pub moving_card: Option<String>,
     pub runs_workflow: Option<i64>,
     /// A Markdown file is shown as written rather than rendered.
     pub source_shown: bool,
@@ -144,10 +152,14 @@ impl Main {
             menu: None,
             menu_key: None,
             open_threads: HashSet::new(),
+            toggled_checks: HashSet::new(),
             sheet: None,
             sheet_serial: 0,
             project_overview: false,
             runs_failed_only: false,
+            repo_owner: None,
+            moving_card: None,
+            settings_tab: 0,
             runs_workflow: None,
             source_shown: false,
             quick: None,

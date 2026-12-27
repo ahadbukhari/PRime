@@ -1431,7 +1431,7 @@ impl Main {
                 // GitHub does not let authors approve or reject their own work.
                 let choices: Vec<(Verdict, &str)> = Verdict::ALL
                     .iter()
-                    .filter(|v| !mine || **v == Verdict::Comment)
+                    .filter(|v| !(mine || item.state != ItemState::Open) || **v == Verdict::Comment)
                     .map(|v| (*v, v.label()))
                     .collect();
                 let picker = self.segments(

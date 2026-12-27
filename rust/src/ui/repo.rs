@@ -92,6 +92,18 @@ impl Main {
             .when(!repo.description.is_empty(), |d| {
                 d.child(muted(repo.description.clone()).truncate())
             })
+            .child(faint(
+                [
+                    repo.language.clone(),
+                    Some(format!("★ {}", repo.stars)),
+                    Some(format!("{} forks", repo.forks)),
+                    Some(if repo.private { "Private" } else { "Public" }.to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+            ))
             .child(div().flex().child(tabs));
         let body = match tab {
             RepoTab::Code => {
@@ -787,6 +799,15 @@ impl Main {
     fn releases_tab(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = th();
         let load = self.store.repo.get(name).map(|r| &r.releases);
+        let builds: Vec<Run> = self
+            .store
+            .repo
+            .get(name)
+            .and_then(|r| r.runs.value.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.event == "release")
+            .collect();
         let releases = load.and_then(|l| l.value.clone());
         let error = load.and_then(|l| l.error.clone());
         let repo = name.to_string();
@@ -851,6 +872,26 @@ impl Main {
                 .as_ref()
                 .map(|a| format!("{} · ", a.login))
                 .unwrap_or_default();
+            let build = builds
+                .iter()
+                .filter(|r| !release.draft && r.head_branch.as_deref() == Some(&release.tag_name))
+                .max_by_key(|r| (r.created_at, r.updated_at))
+                .map(|run| {
+                    let state = run.state();
+                    let text = match state {
+                        RunState::Success => "Build succeeded",
+                        RunState::Failure => "Build failed",
+                        RunState::Running => "Building…",
+                        RunState::Queued => "Build queued",
+                        RunState::Cancelled => "Build cancelled",
+                        _ => "Build finished",
+                    };
+                    let run = run.clone();
+                    self.pressable(("release-build", index), cx, move |this, _, cx| {
+                        this.open(Route::Run(Box::new(run.clone())), cx)
+                    })
+                    .child(chip(text, Some(run_color(state))))
+                });
             let mut entry = panel().child(
                 div()
                     .flex()
@@ -867,6 +908,7 @@ impl Main {
                     .when(release.prerelease, |d| {
                         d.child(chip("Pre-release", Some(t.blue)))
                     })
+                    .children(build)
                     .child(div().flex_1())
                     .child(faint(format!(
                         "{by}{}",

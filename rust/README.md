@@ -36,7 +36,7 @@ cargo fmt && cargo clippy --all-targets && cargo test
 
 ## Not yet the same
 
-Some screen behaviors of the Swift app are missing. Little has been run against a real GitHub account: screens have been checked in demo mode.
+Not every detail of the Swift app is here: workflows without a manual trigger are not marked, and there is no separate release-only run history. Little has been run against a real GitHub account: screens have been checked in demo mode.
 
 ## Layout
 

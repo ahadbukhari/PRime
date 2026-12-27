@@ -15,10 +15,14 @@ use std::time::{Duration, Instant};
 /// How long an answer from GitHub search is used again.
 const REMEMBERED: Duration = Duration::from_secs(120);
 
+/// What is looked through; Tab goes round them.
+const SCOPES: [&str; 4] = ["All", "GitHub", "Files", "Go To"];
+
 #[derive(Default)]
 pub struct QuickPanel {
     query: String,
     selected: usize,
+    scope: usize,
     searching: bool,
     error: Option<String>,
     /// When GitHub may next be asked, while a search is waiting its turn.
@@ -32,6 +36,8 @@ enum Hit {
     Page(Selection),
     Repo(String),
     Item(Box<WorkItem>),
+    /// A file or folder of a repository browsed before.
+    Path(Box<CodeLocation>),
 }
 
 impl Hit {
@@ -40,6 +46,7 @@ impl Hit {
             Self::Page(_) => None,
             Self::Repo(name) => Some(format!("https://github.com/{name}")),
             Self::Item(item) => Some(item.url.clone()),
+            Self::Path(location) => Some(location.web_url()),
         }
     }
 }
@@ -59,12 +66,49 @@ impl Main {
         cx.notify();
     }
 
+    /// What has been listed on a Code tab whose path holds all the words.
+    fn browsed(&self, words: &[String]) -> Vec<Hit> {
+        let mut found: Vec<(String, CodeLocation)> = Vec::new();
+        for (key, listing) in &self.store.listings {
+            let mut parts = key.split('\n');
+            let (Some(repo), Some(branch), Some(listed)) =
+                (parts.next(), parts.next(), listing.value.as_ref())
+            else {
+                continue;
+            };
+            let mut base = CodeLocation::root(self.store.repo_or_stub(repo));
+            base.branch = branch.into();
+            for entry in &listed.entries {
+                let name = format!("{repo}/{}", entry.path);
+                let lower = name.to_lowercase();
+                if words.iter().all(|w| lower.contains(w.as_str())) {
+                    let directory = entry.kind == EntryKind::Folder;
+                    found.push((name, base.child(&entry.path, directory)));
+                }
+            }
+        }
+        found.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
+        found.dedup_by(|a, b| a.0 == b.0);
+        found
+            .into_iter()
+            .take(30)
+            .map(|f| Hit::Path(Box::new(f.1)))
+            .collect()
+    }
+
     fn quick_hits(&self) -> Vec<Hit> {
         let Some(panel) = &self.quick else {
             return Vec::new();
         };
-        let query = panel.query.trim();
+        let mut query = panel.query.trim();
+        let mut scope = panel.scope;
+        if let Some(rest) = query.strip_prefix("file:") {
+            (query, scope) = (rest.trim(), 2);
+        }
         let words = words(query);
+        if scope == 2 {
+            return self.browsed(&words);
+        }
         let mut pages: Vec<Selection> = vec![Selection::Overview, Selection::Inbox];
         pages.extend(PrFilter::ALL.into_iter().map(Selection::Pulls));
         pages.extend([
@@ -73,8 +117,21 @@ impl Main {
             Selection::Projects,
         ]);
         let mut hits: Vec<Hit> = Vec::new();
+        if scope == 3 {
+            return pages
+                .into_iter()
+                .filter(|p| {
+                    words
+                        .iter()
+                        .all(|w| p.title().to_lowercase().contains(w.as_str()))
+                })
+                .map(Hit::Page)
+                .collect();
+        }
         if query.is_empty() {
-            hits.extend(pages.into_iter().map(Hit::Page));
+            if scope == 0 {
+                hits.extend(pages.iter().cloned().map(Hit::Page));
+            }
             hits.extend(
                 self.store
                     .repos
@@ -149,16 +206,21 @@ impl Main {
                 }
             }
         }
-        hits.extend(
-            pages
-                .into_iter()
-                .filter(|p| {
-                    words
-                        .iter()
-                        .all(|w| p.title().to_lowercase().contains(w.as_str()))
-                })
-                .map(Hit::Page),
-        );
+        if scope == 0 {
+            if !words.is_empty() {
+                hits.extend(self.browsed(&words).into_iter().take(5));
+            }
+            hits.extend(
+                pages
+                    .into_iter()
+                    .filter(|p| {
+                        words
+                            .iter()
+                            .all(|w| p.title().to_lowercase().contains(w.as_str()))
+                    })
+                    .map(Hit::Page),
+            );
+        }
         hits
     }
 
@@ -168,6 +230,12 @@ impl Main {
             return;
         }
         panel.query = text;
+        self.quick_restart(cx);
+    }
+
+    /// Begins the results again, for other words or another scope.
+    fn quick_restart(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.quick else { return };
         panel.selected = 0;
         panel.error = None;
         panel.searching = false;
@@ -182,7 +250,12 @@ impl Main {
         let Some(panel) = &self.quick else { return };
         let query = panel.query.trim().to_string();
         let typed = panel.typed;
-        if query.chars().count() < 3 || self.client.is_none() || self.demo {
+        if panel.scope > 1
+            || query.starts_with("file:")
+            || query.chars().count() < 3
+            || self.client.is_none()
+            || self.demo
+        {
             return;
         }
         let key = query.to_lowercase();
@@ -289,6 +362,7 @@ impl Main {
             Hit::Page(selection) => self.show(selection, cx),
             Hit::Repo(name) => self.open_repo(&name, RepoTab::Code, cx),
             Hit::Item(item) => self.open(Route::Item(item), cx),
+            Hit::Path(location) => self.open(Route::Code(location), cx),
         }
     }
 
@@ -313,6 +387,14 @@ impl Main {
         match key {
             "escape" => self.close_quick(window, cx),
             "k" if command => self.close_quick(window, cx),
+            "tab" => {
+                let back = window.modifiers().shift;
+                if let Some(panel) = &mut self.quick {
+                    let step = if back { SCOPES.len() - 1 } else { 1 };
+                    panel.scope = (panel.scope + step) % SCOPES.len();
+                }
+                self.quick_restart(cx);
+            }
             "up" | "down" => {
                 let count = self.quick_hits().len();
                 if let Some(panel) = &mut self.quick {
@@ -337,6 +419,20 @@ impl Main {
         let waiting = panel
             .waiting
             .map(|w| w.saturating_duration_since(Instant::now()).as_secs() + 1);
+        let chosen_scope = panel.scope;
+        let scopes: Vec<(usize, &str)> = SCOPES.into_iter().enumerate().collect();
+        let scopes = self.segments(
+            "quick-scope",
+            &scopes,
+            chosen_scope,
+            cx,
+            |this, scope, _, cx| {
+                if let Some(panel) = &mut this.quick {
+                    panel.scope = scope;
+                }
+                this.quick_restart(cx);
+            },
+        );
         let hits = self.quick_hits();
         // The chosen row stays in view without a scroll position to keep.
         let first = selected.saturating_sub(9);
@@ -360,6 +456,20 @@ impl Main {
                             .map(|r| r.description.clone())
                             .unwrap_or_default(),
                     ),
+                    Hit::Path(location) => (
+                        icon(
+                            if location.directory { "folder" } else { "file" },
+                            14.,
+                            t.text_3,
+                        ),
+                        location
+                            .path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or_default()
+                            .to_string(),
+                        format!("{} · {}", location.repo.full_name, location.path),
+                    ),
                     Hit::Item(item) => (
                         item_icon(item),
                         item.title.clone(),
@@ -379,7 +489,7 @@ impl Main {
         } else if let Some(seconds) = waiting {
             format!("GitHub search in {seconds}s")
         } else {
-            "↑↓ to choose · ↩ to open · ⌘↩ on GitHub · esc to close".to_string()
+            "↑↓ to choose · ⇥ to change scope · ↩ to open · ⌘↩ on GitHub · esc to close".to_string()
         };
         let empty = rows.is_empty();
         Some(
@@ -410,6 +520,7 @@ impl Main {
                                 .border_color(rgba(t.line))
                                 .child(Input::new(&self.fields.quick)),
                         )
+                        .child(div().flex().px(px(10.)).pt(px(8.)).child(scopes))
                         .children(error.map(|e| problem(&e).m(px(8.))))
                         .child(
                             div()

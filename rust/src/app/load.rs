@@ -578,7 +578,11 @@ impl Main {
                 load!(workflows, |c: &Client, repo: &str| c.workflows(repo));
                 load!(runs, |c: &Client, repo: &str| c.runs(repo, 30));
             }
-            RepoTab::Releases => load!(releases, |c: &Client, repo: &str| c.releases(repo)),
+            RepoTab::Releases => {
+                load!(releases, |c: &Client, repo: &str| c.releases(repo));
+                // For how each release's build went.
+                load!(runs, |c: &Client, repo: &str| c.runs(repo, 30));
+            }
         }
     }
 
@@ -703,7 +707,9 @@ impl Main {
         }
         data.jobs.loading = true;
         data.artifacts.loading = true;
-        data.logs.clear();
+        // The log being read stays on show while it is read again.
+        let open = data.open_job;
+        data.logs.retain(|job, _| Some(*job) == open);
         let (id, repo) = (run.id, run.repo().to_string());
         self.fetch(
             cx,
@@ -724,6 +730,9 @@ impl Main {
                         }
                         let active = fresh.state().active();
                         data.run = Some(fresh.clone());
+                        if let Some(job) = data.open_job {
+                            this.fetch_log(&fresh, job, cx);
+                        }
                         // A run that is under way is watched while it is on show.
                         if active {
                             this.watch_run(fresh, cx);
@@ -765,6 +774,11 @@ impl Main {
         {
             return;
         }
+        self.fetch_log(run, job, cx);
+    }
+
+    fn fetch_log(&mut self, run: &Run, job: i64, cx: &mut Context<Self>) {
+        let data = self.store.run_data.entry(run.id).or_default();
         data.logs.entry(job).or_default().loading = true;
         let (id, repo) = (run.id, run.repo().to_string());
         self.fetch(

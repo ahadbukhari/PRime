@@ -60,147 +60,12 @@ impl Main {
     }
 
     /// Reviewers, assignees or labels, with the button that changes them.
-    fn facts(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Div {
-        let t = th();
-        let management = &detail.management;
-        let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
-        let editable = [
-            (
-                ManagedList::Reviewers,
-                management.can_request_reviews,
-                "Reviewers",
-            ),
-            (ManagedList::Assignees, management.can_assign, "Assignees"),
-            (ManagedList::Labels, management.can_label, "Labels"),
-        ];
-        for (index, (list, can, name)) in editable.into_iter().enumerate() {
-            let shown: Vec<AnyElement> = match list {
-                ManagedList::Reviewers => detail
-                    .reviewers
-                    .iter()
-                    .map(|r| {
-                        let color = match r.state.as_str() {
-                            "APPROVED" => Some(t.green),
-                            "CHANGES_REQUESTED" => Some(t.red),
-                            "REQUESTED" => Some(t.amber),
-                            _ => None,
-                        };
-                        chip(r.login.clone(), color).into_any_element()
-                    })
-                    .collect(),
-                ManagedList::Assignees => detail
-                    .assignees
-                    .iter()
-                    .map(|a| chip(a.clone(), None).into_any_element())
-                    .collect(),
-                ManagedList::Labels => detail
-                    .item
-                    .labels
-                    .iter()
-                    .map(|l| label_chip(&l.name, &l.color).into_any_element())
-                    .collect(),
-            };
-            if shown.is_empty() && !can {
-                continue;
-            }
-            let selected: Vec<String> = match list {
-                ManagedList::Reviewers => detail
-                    .reviewers
-                    .iter()
-                    .filter(|r| r.state == "REQUESTED")
-                    .map(|r| r.request_id.clone())
-                    .collect(),
-                ManagedList::Assignees => detail.assignees.clone(),
-                ManagedList::Labels => detail.item.labels.iter().map(|l| l.name.clone()).collect(),
-            };
-            let item = detail.item.clone();
-            let edit = can.then(|| {
-                self.button(
-                    ("manage", index),
-                    Btn::square("gear", format!("Edit {}", name.to_lowercase())),
-                    cx,
-                    move |this, window, cx| {
-                        this.open_manage(list, item.clone(), selected.clone(), window, cx);
-                    },
-                )
-            });
-            row = row
-                .child(faint(name.to_uppercase()))
-                .children(shown)
-                .children(edit)
-                .child(div().w(px(8.)));
-        }
-        if let Some(milestone) = &detail.milestone {
-            row = row
-                .child(faint("MILESTONE"))
-                .child(chip(milestone.clone(), None));
-        }
-        if !detail.participants.is_empty() {
-            row = row.child(faint(format!("{} participants", detail.participants.len())));
-        }
-        row
-    }
-
     /// Checks, what stands in the way, and the buttons that merge or move a pull request on.
     pub(super) fn merge_box(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> AnyElement {
         let t = th();
         let item = detail.item.clone();
         let management = detail.management.clone();
         let mut card = panel();
-        if !detail.checks.is_empty() {
-            let failed = detail
-                .checks
-                .iter()
-                .filter(|c| c.status == CiStatus::Failure)
-                .count();
-            let pending = detail
-                .checks
-                .iter()
-                .filter(|c| c.status == CiStatus::Pending)
-                .count();
-            let summary = match (failed, pending) {
-                (0, 0) => "All checks have passed".to_string(),
-                (0, 1) => "1 check still running".into(),
-                (0, p) => format!("{p} checks still running"),
-                (1, _) => "1 check failed".into(),
-                (f, _) => format!("{f} checks failed"),
-            };
-            card = card.child(div().font_weight(FontWeight::SEMIBOLD).child(summary));
-            for (index, check) in detail.checks.iter().enumerate() {
-                let url = check.url.clone();
-                card = card.child(
-                    self.pressable(("check", index), cx, move |_, _, cx| {
-                        if !url.is_empty() {
-                            cx.open_url(&url)
-                        }
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(dot(ci_color(check.status).unwrap_or(t.text_3)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(check.name.clone()),
-                    )
-                    .child(faint(check.outcome.clone())),
-                );
-            }
-            if detail.unloaded_checks > 0 {
-                let url = format!("{}/checks", item.url);
-                card = card.child(
-                    self.button(
-                        "all-checks",
-                        Btn::new(format!("{} more checks on GitHub", detail.unloaded_checks))
-                            .icon("open"),
-                        cx,
-                        move |_, _, cx| cx.open_url(&url),
-                    ),
-                );
-            }
-        }
         if item.state != ItemState::Open {
             let text = if item.state == ItemState::Merged {
                 "This pull request has been merged."
@@ -424,6 +289,10 @@ impl Main {
                     .items_center()
                     .gap(px(8.))
                     .child(chip(state, Some(color)))
+                    .when(
+                        item.state == ItemState::Open && item.mergeable == "CONFLICTING",
+                        |d| d.child(chip("Merge conflicts", Some(t.red))),
+                    )
                     .child(repo_link)
                     .child(faint(format!(
                         "by {} · updated {}",
@@ -458,7 +327,7 @@ impl Main {
                 })
                 .into_any_element();
         };
-        let facts = self.facts(&detail, cx);
+        let review = self.review_bar(&detail, cx);
         let is_pr = detail.item.kind == ItemKind::PullRequest;
         let tab = if is_pr {
             self.diff.tab
@@ -496,11 +365,306 @@ impl Main {
                     .gap(px(8.))
                     .px(px(14.))
                     .py(px(8.))
-                    .child(facts)
+                    .children(review)
                     .children(tabs.map(|tabs| div().flex().child(tabs))),
             )
             .children(error.map(|e| problem(&e).mx(px(14.))))
             .child(body)
             .into_any_element()
+    }
+}
+
+impl Main {
+    /// The checks, folded away unless one of them failed.
+    pub(super) fn checks_card(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Div {
+        let t = th();
+        let item = &detail.item;
+        let count = detail.checks.len();
+        let having = |status| detail.checks.iter().filter(|c| c.status == status).count();
+        let (failed, running) = (having(CiStatus::Failure), having(CiStatus::Pending));
+        let headline = if detail.unloaded_checks > 0 {
+            let state = match (failed, running) {
+                (0, 0) => "all passed".to_string(),
+                (0, n) => format!("{n} still running"),
+                (n, _) => format!("{n} failed"),
+            };
+            let all = count as i64 + detail.unloaded_checks;
+            format!("{count} of {all} checks loaded: {state}")
+        } else if failed > 0 {
+            format!("{failed} of {count} checks failed")
+        } else if running > 0 {
+            format!("{running} of {count} checks still running")
+        } else if count == 1 {
+            "1 check passed".into()
+        } else {
+            format!("All {count} checks passed")
+        };
+        let overall = if failed > 0 {
+            CiStatus::Failure
+        } else if running > 0 {
+            CiStatus::Pending
+        } else {
+            CiStatus::Success
+        };
+        let id = item.id.clone();
+        let open = (failed > 0) != self.toggled_checks.contains(&id);
+        let mut card = panel().child(
+            self.pressable("checks-head", cx, move |this, _, _| {
+                if !this.toggled_checks.remove(&id) {
+                    this.toggled_checks.insert(id.clone());
+                }
+            })
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon(if open { "chevron" } else { "right" }, 12., t.text_3))
+            .child(dot(ci_color(overall).unwrap_or(t.text_3)))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(headline)),
+        );
+        if !open {
+            return card;
+        }
+        for (index, check) in detail.checks.iter().enumerate() {
+            let url = check.url.clone();
+            card = card.child(
+                self.pressable(("check", index), cx, move |_, _, cx| {
+                    if !url.is_empty() {
+                        cx.open_url(&url)
+                    }
+                })
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(dot(ci_color(check.status).unwrap_or(t.text_3)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(check.name.clone()),
+                )
+                .child(faint(check.outcome.clone())),
+            );
+        }
+        if detail.unloaded_checks > 0 {
+            let url = format!("{}/checks", item.url);
+            card = card.child(self.button(
+                "all-checks",
+                Btn::new(format!("{} more checks on GitHub", detail.unloaded_checks)).icon("open"),
+                cx,
+                move |_, _, cx| cx.open_url(&url),
+            ));
+        }
+        card
+    }
+
+    /// Who is involved, one line for each kind, as a card above the history.
+    pub(super) fn people_card(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Div {
+        let t = th();
+        let management = &detail.management;
+        let line = |name: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(faint(name).w(px(90.)).flex_none())
+        };
+        let mut card = panel();
+        let editable = [
+            (
+                ManagedList::Reviewers,
+                management.can_request_reviews,
+                "Reviewers",
+            ),
+            (ManagedList::Assignees, management.can_assign, "Assignees"),
+            (ManagedList::Labels, management.can_label, "Labels"),
+        ];
+        for (index, (list, can, name)) in editable.into_iter().enumerate() {
+            let shown: Vec<AnyElement> = match list {
+                ManagedList::Reviewers => detail
+                    .reviewers
+                    .iter()
+                    .map(|r| {
+                        let color = match r.state.as_str() {
+                            "APPROVED" => Some(t.green),
+                            "CHANGES_REQUESTED" => Some(t.red),
+                            "REQUESTED" => Some(t.amber),
+                            _ => None,
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(self.avatar(&r.login, 18., cx))
+                            .child(chip(r.login.clone(), color))
+                            .into_any_element()
+                    })
+                    .collect(),
+                ManagedList::Assignees => detail
+                    .assignees
+                    .iter()
+                    .map(|a| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(self.avatar(a, 18., cx))
+                            .child(a.clone())
+                            .into_any_element()
+                    })
+                    .collect(),
+                ManagedList::Labels => detail
+                    .item
+                    .labels
+                    .iter()
+                    .map(|l| label_chip(&l.name, &l.color).into_any_element())
+                    .collect(),
+            };
+            let issue_labels =
+                list == ManagedList::Labels && detail.item.kind != ItemKind::PullRequest;
+            if (shown.is_empty() && !can) || (issue_labels && !can) {
+                continue;
+            }
+            let selected: Vec<String> = match list {
+                ManagedList::Reviewers => detail
+                    .reviewers
+                    .iter()
+                    .filter(|r| r.state == "REQUESTED")
+                    .map(|r| r.request_id.clone())
+                    .collect(),
+                ManagedList::Assignees => detail.assignees.clone(),
+                ManagedList::Labels => detail.item.labels.iter().map(|l| l.name.clone()).collect(),
+            };
+            let item = detail.item.clone();
+            let edit = can.then(|| {
+                self.button(
+                    ("manage", index),
+                    Btn::square("gear", format!("Edit {}", name.to_lowercase())),
+                    cx,
+                    move |this, window, cx| {
+                        this.open_manage(list, item.clone(), selected.clone(), window, cx);
+                    },
+                )
+            });
+            let none = shown.is_empty().then(|| muted("None yet"));
+            card = card.child(
+                line(name)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(shown)
+                            .children(none),
+                    )
+                    .children(edit),
+            );
+        }
+        if !detail.participants.is_empty() {
+            let faces: Vec<Div> = detail
+                .participants
+                .iter()
+                .map(|p| self.avatar(p, 20., cx))
+                .collect();
+            card = card.child(
+                line("Participants").child(div().flex().flex_wrap().gap(px(5.)).children(faces)),
+            );
+        }
+        if let Some(milestone) = &detail.milestone {
+            card = card.child(line("Milestone").child(chip(milestone.clone(), None)));
+        }
+        card
+    }
+
+    /// Approving and asking for changes, and what is waiting to be sent with a review.
+    pub(super) fn review_bar(
+        &mut self,
+        detail: &ItemDetail,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let item = detail.item.clone();
+        if item.kind != ItemKind::PullRequest || item.state != ItemState::Open {
+            return None;
+        }
+        let mine = self
+            .store
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.login == item.author);
+        let pending = self.drafts.get(&item.id).map_or(0, |d| d.comments.len());
+        if mine && pending == 0 {
+            return None;
+        }
+        let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
+        if !mine {
+            for (id, text, verdict) in [
+                ("approve", "Approve", Verdict::Approve),
+                (
+                    "request-changes",
+                    "Request Changes",
+                    Verdict::RequestChanges,
+                ),
+            ] {
+                let subject = item.clone();
+                let button = Btn::new(text);
+                let button = if verdict == Verdict::Approve {
+                    button.icon("check").primary()
+                } else {
+                    button.icon("comment")
+                };
+                row = row.child(self.button(id, button, cx, move |this, window, cx| {
+                    this.open_review(subject.clone(), verdict, window, cx);
+                }));
+            }
+        }
+        if pending > 0 {
+            let id = item.id.clone();
+            let s = if pending == 1 { "" } else { "s" };
+            let discard = self.button(
+                "discard-review",
+                Btn::new("Discard").danger(),
+                cx,
+                move |this, _, _| {
+                    let id = id.clone();
+                    let text = format!("Discard {pending} pending comment{s}?");
+                    this.confirm(
+                        "Discard",
+                        text,
+                        "Discard",
+                        move |this: &mut Self, _: &mut Context<Self>| {
+                            this.drafts.remove(&id);
+                            this.diff.leave();
+                            this.save_drafts();
+                        },
+                    );
+                },
+            );
+            let subject = item.clone();
+            let verdict = if mine {
+                Verdict::Comment
+            } else {
+                Verdict::Approve
+            };
+            let finish = self.button(
+                "finish-review",
+                Btn::new("Finish Review…").on(true),
+                cx,
+                move |this, window, cx| {
+                    this.open_review(subject.clone(), verdict, window, cx);
+                },
+            );
+            row = row
+                .child(div().flex_1())
+                .child(chip(
+                    format!("{pending} pending comment{s}"),
+                    Some(th().amber),
+                ))
+                .child(discard)
+                .child(finish);
+        }
+        Some(row)
     }
 }

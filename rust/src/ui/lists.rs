@@ -37,6 +37,24 @@ impl Main {
         if expanded {
             return (self.detail_pane(window, cx), None);
         }
+        if selection == Selection::Inbox {
+            let column = self.list_pane(cx);
+            let detail = self.detail_pane(window, cx);
+            let detail = match self.notification_bar(cx) {
+                Some(bar) => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap(px(8.))
+                    .child(bar)
+                    .child(detail)
+                    .into_any_element(),
+                None => detail,
+            };
+            return (column, Some(detail));
+        }
         if listed {
             let column = self.list_pane(cx);
             return (column, Some(self.detail_pane(window, cx)));
@@ -53,6 +71,53 @@ impl Main {
             _ => div().into_any_element(),
         };
         (page, None)
+    }
+
+    /// Why the thread on show arrived, and what can be done with it.
+    fn notification_bar(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let number = match self.location.top()? {
+            Route::Item(item) => (item.repo.clone(), item.number),
+            _ => return None,
+        };
+        let note = self
+            .store
+            .inbox
+            .items
+            .iter()
+            .find(|n| n.repo == number.0 && n.number() == Some(number.1))?
+            .clone();
+        let (read, done) = (note.id.clone(), note.id.clone());
+        let mark = note.unread.then(|| {
+            self.button(
+                "bar-read",
+                Btn::new("Mark Read").icon("eye"),
+                cx,
+                move |this, _, cx| this.mark_read(&read, cx),
+            )
+        });
+        let finish = self.button(
+            "bar-done",
+            Btn::new("Done").icon("check"),
+            cx,
+            move |this, _, cx| this.mark_done(&done, cx),
+        );
+        Some(
+            card()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .child(chip(note.reason_name(), Some(th().blue)))
+                .child(div().flex_1().min_w_0().truncate().child(muted(format!(
+                    "{} · {}",
+                    note.type_name(),
+                    note.repo
+                ))))
+                .children(mark)
+                .child(finish),
+        )
     }
 
     pub(super) fn search_text(&self, cx: &App) -> String {
@@ -152,11 +217,16 @@ impl Main {
             ),
         };
         let more = pages.has_more;
-        let items = pages
+        let mut items: Vec<WorkItem> = pages
             .items
             .into_iter()
             .filter(|i| i.matches(search))
             .collect();
+        match self.settings.list_sort {
+            1 => items.sort_by(|a, b| (&a.repo, a.number).cmp(&(&b.repo, b.number))),
+            2 => items.sort_by_key(|i| i.title.to_lowercase()),
+            _ => items.sort_by_key(|i| std::cmp::Reverse(i.updated_at)),
+        }
         (items, more, loading, error)
     }
 
@@ -415,10 +485,20 @@ impl Main {
                 if items.is_empty() {
                     let text = if loading {
                         "Loading…"
-                    } else if search.is_empty() {
-                        "Nothing here."
-                    } else {
+                    } else if !search.is_empty() {
                         "Nothing matches."
+                    } else if matches!(selection, Selection::Issues) {
+                        "All caught up"
+                    } else {
+                        match self.location.pr_state {
+                            PrState::Merged => "No merged pull requests",
+                            PrState::Closed => "No closed pull requests",
+                            PrState::All => "No pull requests",
+                            PrState::Open if self.location.pr_repo.is_some() => {
+                                "No open pull requests"
+                            }
+                            PrState::Open => "All caught up",
+                        }
                     };
                     rows.push(muted(text).px(px(14.)).py(px(10.)).into_any_element());
                 }
@@ -503,7 +583,8 @@ impl Main {
                         |this, _, _| {
                             this.confirm(
                                 "Mark all as read",
-                                "Every unread notification will be marked as read on GitHub.",
+                                "This applies to your whole GitHub inbox, including notifications hidden by \
+                                 the current filter. It can’t be undone from PRimeRust.",
                                 "Mark All as Read",
                                 |this, cx| this.mark_all_read(cx),
                             )
@@ -590,6 +671,28 @@ impl Main {
                     ));
                 }
             }
+        }
+        if matches!(selection, Selection::Pulls(_) | Selection::Issues) {
+            let sorts = ["Recently Updated", "Repository", "Title"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    self.menu_row(
+                        ("sort", index),
+                        usize::from(self.settings.list_sort) == index,
+                        name,
+                        cx,
+                        move |this, _, _| {
+                            this.settings.list_sort = index as u8;
+                            this.save_settings();
+                        },
+                    )
+                })
+                .collect();
+            head_buttons.push(
+                self.drop_down("list-sort", Btn::square("list", "Sort"), sorts, cx)
+                    .into_any_element(),
+            );
         }
         let grouped = self.settings.group_by_repo;
         head_buttons.push(
