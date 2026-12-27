@@ -162,6 +162,7 @@ impl Main {
             focus,
         };
         main.subscribe(window, cx);
+        main.store.inbox.unread_only = main.settings.unread_only;
         if std::env::args().any(|a| a == "--demo") {
             crate::demo::load(&mut main);
         } else {

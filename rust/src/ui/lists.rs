@@ -59,11 +59,20 @@ impl Main {
         self.fields.search.read(cx).value().to_string()
     }
 
+    /// By repository, or as one group without a heading when grouping is off.
+    fn gathered<T>(&self, items: Vec<T>, repo: impl Fn(&T) -> String) -> Vec<(String, Vec<T>)> {
+        if self.settings.group_by_repo {
+            by_repo(items, repo)
+        } else {
+            vec![(String::new(), items)]
+        }
+    }
+
     /// The rows the list shows, in the order they are on screen.
     fn listed_routes(&self, cx: &App) -> Vec<Route> {
         let search = self.search_text(cx);
         let grouped = |items: Vec<WorkItem>| -> Vec<Route> {
-            by_repo(items, |i| i.repo.clone())
+            self.gathered(items, |i| i.repo.clone())
                 .into_iter()
                 .filter(|g| !self.collapsed.contains(&g.0))
                 .flat_map(|g| g.1)
@@ -72,14 +81,23 @@ impl Main {
         };
         match &self.location.selection {
             Selection::Pulls(_) | Selection::Issues => grouped(self.listed_items(&search).0),
-            Selection::Runs(filter) => self
-                .store
-                .runs
-                .iter()
-                .filter(|r| filter.includes(r) && r.matches(&search))
-                .map(|r| Route::Run(Box::new(r.clone())))
-                .collect(),
-            Selection::Inbox => by_repo(self.listed_notifications(&search), |n| n.repo.clone())
+            Selection::Runs(filter) => {
+                let runs: Vec<Run> = self
+                    .store
+                    .runs
+                    .iter()
+                    .filter(|r| filter.includes(r) && r.matches(&search))
+                    .cloned()
+                    .collect();
+                self.gathered(runs, |r| r.repo().to_string())
+                    .into_iter()
+                    .filter(|g| !self.collapsed.contains(&g.0))
+                    .flat_map(|g| g.1)
+                    .map(|r| Route::Run(Box::new(r)))
+                    .collect()
+            }
+            Selection::Inbox => self
+                .gathered(self.listed_notifications(&search), |n| n.repo.clone())
                 .into_iter()
                 .filter(|g| !self.collapsed.contains(&g.0))
                 .flat_map(|g| g.1)
@@ -405,10 +423,11 @@ impl Main {
                     rows.push(muted(text).px(px(14.)).py(px(10.)).into_any_element());
                 }
                 let mut row = 0;
-                for (group, (repo, items)) in
-                    by_repo(items, |i| i.repo.clone()).into_iter().enumerate()
-                {
-                    rows.push(self.group_heading(group, &repo, items.len(), cx));
+                let groups = self.gathered(items, |i| i.repo.clone());
+                for (group, (repo, items)) in groups.into_iter().enumerate() {
+                    if !repo.is_empty() {
+                        rows.push(self.group_heading(group, &repo, items.len(), cx));
+                    }
                     if self.collapsed.contains(&repo) {
                         continue;
                     }
@@ -460,8 +479,19 @@ impl Main {
                         .into_any_element(),
                     );
                 }
-                for (index, run) in runs.into_iter().enumerate() {
-                    rows.push(self.run_row(("run", index), run, cx, false));
+                let mut row = 0;
+                let groups = self.gathered(runs, |r| r.repo().to_string());
+                for (group, (repo, runs)) in groups.into_iter().enumerate() {
+                    if !repo.is_empty() {
+                        rows.push(self.group_heading(group, &repo, runs.len(), cx));
+                    }
+                    if self.collapsed.contains(&repo) {
+                        continue;
+                    }
+                    for run in runs {
+                        rows.push(self.run_row(("run", row), run, cx, false));
+                        row += 1;
+                    }
                 }
             }
             _ => {
@@ -470,7 +500,14 @@ impl Main {
                         "read-all",
                         Btn::square("check", "Mark all as read").enabled(self.store.unread() > 0),
                         cx,
-                        |this, _, cx| this.mark_all_read(cx),
+                        |this, _, _| {
+                            this.confirm(
+                                "Mark all as read",
+                                "Every unread notification will be marked as read on GitHub.",
+                                "Mark All as Read",
+                                |this, cx| this.mark_all_read(cx),
+                            )
+                        },
                     )
                     .into_any_element(),
                 );
@@ -482,6 +519,8 @@ impl Main {
                     cx,
                     |this, unread, _, cx| {
                         this.store.inbox.unread_only = unread;
+                        this.settings.unread_only = unread;
+                        this.save_settings();
                         this.store.inbox.pages = 1;
                         this.load_inbox(cx);
                     },
@@ -525,10 +564,11 @@ impl Main {
                     rows.push(muted(text).px(px(14.)).py(px(10.)).into_any_element());
                 }
                 let mut row = 0;
-                for (group, (repo, notes)) in
-                    by_repo(notes, |n| n.repo.clone()).into_iter().enumerate()
-                {
-                    rows.push(self.group_heading(group, &repo, notes.len(), cx));
+                let groups = self.gathered(notes, |n| n.repo.clone());
+                for (group, (repo, notes)) in groups.into_iter().enumerate() {
+                    if !repo.is_empty() {
+                        rows.push(self.group_heading(group, &repo, notes.len(), cx));
+                    }
                     if self.collapsed.contains(&repo) {
                         continue;
                     }
@@ -549,6 +589,38 @@ impl Main {
                         busy,
                     ));
                 }
+            }
+        }
+        let grouped = self.settings.group_by_repo;
+        head_buttons.push(
+            self.button(
+                "group-by",
+                Btn::square("folder", "Group by repository").on(grouped),
+                cx,
+                move |this, _, _| {
+                    this.settings.group_by_repo = !grouped;
+                    this.collapsed.clear();
+                    this.save_settings();
+                },
+            )
+            .into_any_element(),
+        );
+        // As in the Swift app, a list opens on its first row. Not the inbox, which that would mark read.
+        if !matches!(selection, Selection::Inbox)
+            && self.location.selected.is_none()
+            && self.location.top().is_none()
+        {
+            if let Some(first) = self.listed_routes(cx).into_iter().next() {
+                let entity = cx.entity();
+                cx.defer(move |cx| {
+                    entity.update(cx, |this, cx| {
+                        if this.location.selected.is_none() && this.location.path.is_empty() {
+                            this.location.selected = Some(first);
+                            this.load_location(cx);
+                            cx.notify();
+                        }
+                    })
+                });
             }
         }
         card()

@@ -268,6 +268,7 @@ impl Main {
         self.signed_in = false;
         self.demo = false;
         self.store = Default::default();
+        self.store.inbox.unread_only = self.settings.unread_only;
         self.repo_lists.clear();
         self.collapsed.clear();
         self.location = Default::default();

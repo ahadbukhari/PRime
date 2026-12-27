@@ -48,6 +48,7 @@ actions!(
         Back,
         Forward,
         NewPullRequest,
+        NewIssue,
         OpenSettings
     ]
 );
@@ -392,6 +393,46 @@ impl Main {
             .child(faint(count))
     }
 
+    /// A repository in the sidebar, with the button that pins it to the top.
+    fn repo_side_row(
+        &self,
+        id: (&'static str, usize),
+        name: &str,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = th();
+        let open = self.store.repo_named(name).map_or(0, |r| r.open_prs);
+        let count = if open > 0 {
+            open.to_string()
+        } else {
+            String::new()
+        };
+        let repo = name.to_string();
+        let pin = div()
+            .flex_none()
+            .invisible()
+            .group_hover("side-repo", |d| d.visible())
+            .child(
+                self.pressable((id.0, id.1 + 1000), cx, move |this, _, _| {
+                    let pins = &mut this.settings.pinned;
+                    match pins.iter().position(|p| p == &repo) {
+                        Some(at) => {
+                            pins.remove(at);
+                        }
+                        None => pins.push(repo.clone()),
+                    }
+                    this.save_settings();
+                })
+                .aria_label(if pinned { "Unpin" } else { "Pin" })
+                .child(icon(if pinned { "close" } else { "plus" }, 12., t.text_3)),
+            );
+        self.side_row(id, "repo", name, count, Selection::Repo(name.into()), cx)
+            .group("side-repo")
+            .child(pin)
+            .into_any_element()
+    }
+
     fn sidebar(&mut self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = th();
         let number = |n: i64| if n > 0 { n.to_string() } else { String::new() };
@@ -437,6 +478,46 @@ impl Main {
                         .into_any_element(),
                     );
                 }
+                let mut busy: Vec<(String, usize)> = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                for item in self.store.pulls.values().flat_map(|p| &p.items) {
+                    if !seen.insert(item.id.as_str()) {
+                        continue;
+                    }
+                    match busy.iter_mut().find(|b| b.0 == item.repo) {
+                        Some(found) => found.1 += 1,
+                        None => busy.push((item.repo.clone(), 1)),
+                    }
+                }
+                busy.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                if !busy.is_empty() {
+                    rows.push(label("BY REPOSITORY").into_any_element());
+                }
+                for (index, (repo, count)) in busy.into_iter().take(8).enumerate() {
+                    let name = repo.clone();
+                    let chosen = self.location.pr_repo.as_ref() == Some(&repo);
+                    rows.push(
+                        self.pressable(("by-repo", index), cx, move |this, _, cx| {
+                            this.show(Selection::Pulls(PrFilter::Involved), cx);
+                            let mut location = this.location.clone();
+                            location.pr_repo = Some(name.clone());
+                            this.go(location, cx);
+                        })
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(28.))
+                        .px(px(9.))
+                        .rounded(px(8.))
+                        .when(chosen, |d| d.bg(rgba(t.raise_2)))
+                        .hover(|d| d.bg(rgba(t.raise_2)))
+                        .child(icon("repo", 13., t.text_3))
+                        .child(div().flex_1().min_w_0().truncate().child(repo))
+                        .child(faint(count.to_string()))
+                        .into_any_element(),
+                    );
+                }
                 rows.push(label("ISSUES").into_any_element());
                 rows.push(
                     self.side_row(
@@ -455,8 +536,8 @@ impl Main {
                     self.side_row(
                         "repositories",
                         "repo",
-                        "Repositories",
-                        String::new(),
+                        "All Repositories",
+                        number(self.store.repos.len() as i64),
                         Selection::Repositories,
                         cx,
                     )
@@ -513,27 +594,24 @@ impl Main {
                         );
                     }
                 }
+                let pinned = self.settings.pinned.clone();
+                if !pinned.is_empty() {
+                    rows.push(label("PINNED").into_any_element());
+                    for (index, name) in pinned.iter().enumerate() {
+                        rows.push(self.repo_side_row(("pinned", index), name, true, cx));
+                    }
+                }
                 rows.push(label("RECENT REPOSITORIES").into_any_element());
                 let recent: Vec<String> = self
                     .store
                     .repos
                     .iter()
-                    .filter(|r| !r.archived)
+                    .filter(|r| !r.archived && !pinned.contains(&r.full_name))
                     .take(8)
                     .map(|r| r.full_name.clone())
                     .collect();
-                for (index, name) in recent.into_iter().enumerate() {
-                    rows.push(
-                        self.side_row(
-                            ("recent", index),
-                            "repo",
-                            &name,
-                            String::new(),
-                            Selection::Repo(name.clone()),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
+                for (index, name) in recent.iter().enumerate() {
+                    rows.push(self.repo_side_row(("recent", index), name, false, cx));
                 }
             }
             Area::Projects => {
@@ -631,9 +709,44 @@ impl Main {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(viewer.name.unwrap_or(viewer.login)),
-                    ),
+                            .child(viewer.name.unwrap_or_else(|| viewer.login.clone())),
+                    )
+                    .child(self.account_menu(viewer.login.clone(), cx)),
             )
+    }
+
+    fn account_menu(&self, login: String, cx: &mut Context<Self>) -> Div {
+        let rows = vec![
+            self.menu_row(
+                "account-settings",
+                false,
+                "Settings…",
+                cx,
+                |this, _, _| this.settings_open = true,
+            ),
+            self.menu_row("account-refresh", false, "Refresh", cx, |this, _, cx| {
+                this.reload(cx)
+            }),
+            self.menu_row(
+                "account-profile",
+                false,
+                "Your GitHub Profile",
+                cx,
+                move |_, _, cx| cx.open_url(&format!("https://github.com/{login}")),
+            ),
+            self.menu_row("account-out", false, "Sign Out", cx, |this, _, _| {
+                let text = if this.demo {
+                    "Leave the demo?"
+                } else {
+                    "PRimeRust forgets this account on this Mac."
+                };
+                this.confirm("Sign out", text, "Sign Out", |this, _| {
+                    this.sign_out(None);
+                    this.starting = false;
+                });
+            }),
+        ];
+        self.drop_down("account", Btn::square("gear", "Account"), rows, cx)
     }
 
     fn banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -748,6 +861,21 @@ impl Render for Main {
                     this.open_new_pull_request(None, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &NewIssue, window, cx| {
+                if this.signed_in {
+                    // In the repository being looked at, or that of what is picked.
+                    let repo = match (&this.location.selection, this.location.top()) {
+                        (_, Some(Route::Item(item))) => Some(item.repo.clone()),
+                        (Selection::Repo(name), _) => Some(name.clone()),
+                        _ => None,
+                    };
+                    match repo.filter(|r| !r.is_empty()) {
+                        Some(repo) => this.open_new_issue(repo, window, cx),
+                        None => this.toast("Open a repository first.", cx),
+                    }
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.settings_open = true;
                 cx.notify();
@@ -847,7 +975,10 @@ fn menus() -> Vec<Menu> {
         ),
         menu(
             "File",
-            vec![MenuItem::action("New Pull Request", NewPullRequest)],
+            vec![
+                MenuItem::action("New Pull Request", NewPullRequest),
+                MenuItem::action("New Issue", NewIssue),
+            ],
         ),
         menu(
             "Edit",
@@ -897,6 +1028,8 @@ pub fn run() {
             KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-k", QuickOpen, None),
+            KeyBinding::new("cmd-p", QuickOpen, None),
+            KeyBinding::new("cmd-n", NewIssue, None),
             KeyBinding::new("cmd-r", Refresh, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-]", Forward, None),

@@ -181,9 +181,12 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let preferred = self.settings.merge_method;
         let Some(&method) = item
             .merge_methods
-            .first()
+            .iter()
+            .find(|m| **m == preferred)
+            .or(item.merge_methods.first())
             .or(auto.then_some(&MergeMethod::Merge))
         else {
             return;
@@ -674,6 +677,10 @@ impl Main {
                 let (item, auto, method) = (item.clone(), *auto, *method);
                 let text =
                     (method != MergeMethod::Rebase).then(|| (value(headline, cx), words(body, cx)));
+                self.settings.merge_method = method;
+                if !self.demo {
+                    crate::persist::save_settings(&self.settings);
+                }
                 let id = item.id.clone();
                 let done = if auto {
                     "Auto-merge enabled."

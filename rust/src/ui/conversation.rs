@@ -458,15 +458,24 @@ impl Main {
                 move |this, _, cx| {
                     let (item, id) = (subject.clone(), subject.id.clone());
                     let message = if open { "Closed." } else { "Reopened." };
-                    this.write(
-                        cx,
-                        message,
-                        move |c| c.set_state(&item, !open),
-                        move |this, cx| {
-                            this.load_detail(&id, true, cx);
-                            this.refresh(false, cx);
-                        },
-                    );
+                    let act = move |this: &mut Self, cx: &mut Context<Self>| {
+                        let (item, id) = (item.clone(), id.clone());
+                        this.write(
+                            cx,
+                            message,
+                            move |c| c.set_state(&item, !open),
+                            move |this, cx| {
+                                this.load_detail(&id, true, cx);
+                                this.refresh(false, cx);
+                            },
+                        );
+                    };
+                    if open {
+                        let text = format!("Close {}?", subject.reference());
+                        this.confirm("Close", text, "Close", act);
+                    } else {
+                        act(this, cx);
+                    }
                 },
             ));
         }
@@ -542,6 +551,18 @@ impl Main {
         let mut rows: Vec<AnyElement> = vec![self
             .comment_card(&detail.opening, true, cx)
             .into_any_element()];
+        let shown = self.settings.conversation_filter;
+        let choice = self.segments(
+            "conversation-filter",
+            &[(0u8, "Everything"), (1, "Comments"), (2, "Activity")],
+            shown,
+            cx,
+            |this, shown, _, _| {
+                this.settings.conversation_filter = shown;
+                this.save_settings();
+            },
+        );
+        rows.push(div().flex().child(choice).into_any_element());
         if detail.truncated {
             let id = detail.item.id.clone();
             rows.push(
@@ -568,6 +589,10 @@ impl Main {
             );
         }
         for (index, entry) in detail.timeline.iter().enumerate() {
+            let talk = matches!(entry, Entry::Comment(_) | Entry::Thread(_));
+            if (shown == 1 && !talk) || (shown == 2 && talk) {
+                continue;
+            }
             let row = match entry {
                 Entry::Comment(comment) => {
                     let mut group = div().flex().flex_col().flex_none().gap(px(8.));
