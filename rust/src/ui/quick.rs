@@ -16,7 +16,15 @@ use std::time::{Duration, Instant};
 const REMEMBERED: Duration = Duration::from_secs(120);
 
 /// What is looked through; Tab goes round them.
-const SCOPES: [&str; 4] = ["All", "GitHub", "Files", "Go To"];
+const SCOPES: [&str; 5] = ["All", "GitHub", "Files", "Go To", "Commands"];
+const COMMANDS: [&str; 6] = [
+    "New pull request",
+    "New issue",
+    "Refresh",
+    "Open settings",
+    "New saved search",
+    "Check for updates",
+];
 
 #[derive(Default)]
 pub struct QuickPanel {
@@ -33,6 +41,7 @@ pub struct QuickPanel {
 
 #[derive(Clone)]
 enum Hit {
+    Command(usize),
     Page(Selection),
     Repo(String),
     Item(Box<WorkItem>),
@@ -43,8 +52,8 @@ enum Hit {
 impl Hit {
     fn url(&self) -> Option<String> {
         match self {
-            Self::Page(_) => None,
-            Self::Repo(name) => Some(format!("https://github.com/{name}")),
+            Self::Command(_) | Self::Page(_) => None,
+            Self::Repo(name) => Some(format!("https://{}/{name}", crate::github::web_host())),
             Self::Item(item) => Some(item.url.clone()),
             Self::Path(location) => Some(location.web_url()),
         }
@@ -101,6 +110,19 @@ impl Main {
             return Vec::new();
         };
         let mut query = panel.query.trim();
+        if panel.scope == 4 || query.starts_with('>') {
+            let query = query.trim_start_matches('>').trim().to_lowercase();
+            return COMMANDS
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| {
+                    query
+                        .split_whitespace()
+                        .all(|word| name.to_lowercase().contains(word))
+                })
+                .map(|(i, _)| Hit::Command(i))
+                .collect();
+        }
         let mut scope = panel.scope;
         if let Some(rest) = query.strip_prefix("file:") {
             (query, scope) = (rest.trim(), 2);
@@ -251,6 +273,7 @@ impl Main {
         let query = panel.query.trim().to_string();
         let typed = panel.typed;
         if panel.scope > 1
+            || query.starts_with('>')
             || query.starts_with("file:")
             || query.chars().count() < 3
             || self.client.is_none()
@@ -359,6 +382,14 @@ impl Main {
             }
         }
         match hit {
+            Hit::Command(i) => match i {
+                0 => self.open_new_pull_request(None, window, cx),
+                1 => window.dispatch_action(Box::new(super::NewIssue), cx),
+                2 => self.reload(cx),
+                3 => self.settings_open = true,
+                4 => self.new_search(window, cx),
+                _ => window.dispatch_action(Box::new(super::CheckForUpdates), cx),
+            },
             Hit::Page(selection) => self.show(selection, cx),
             Hit::Repo(name) => self.open_repo(&name, RepoTab::Code, cx),
             Hit::Item(item) => self.open(Route::Item(item), cx),
@@ -443,6 +474,11 @@ impl Main {
             .take(12)
             .map(|(index, hit)| {
                 let (lead, head, under) = match &hit {
+                    Hit::Command(i) => (
+                        icon("bolt", 14., t.text_3),
+                        COMMANDS[*i].to_string(),
+                        "Command".into(),
+                    ),
                     Hit::Page(selection) => (
                         icon("right", 14., t.text_3),
                         selection.title(),

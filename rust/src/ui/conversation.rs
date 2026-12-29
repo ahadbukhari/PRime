@@ -596,11 +596,14 @@ impl Main {
             "Comment posted.",
             move |c| c.post_comment(&item, &body),
             move |this, cx| {
-                let field = this.fields.comment.clone();
-                cx.defer(move |cx| {
-                    let _ =
-                        handle.update(cx, |_, window, cx| super::set_area(&field, "", window, cx));
-                });
+                this.save_note(format!("comment:{id}"), String::new(), String::new());
+                if this.diff.item == id {
+                    let field = this.fields.comment.clone();
+                    cx.defer(move |cx| {
+                        let _ = handle
+                            .update(cx, |_, window, cx| super::set_area(&field, "", window, cx));
+                    });
+                }
                 this.load_detail(&id, true, cx);
             },
         );

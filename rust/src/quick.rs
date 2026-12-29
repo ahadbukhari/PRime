@@ -28,7 +28,10 @@ impl Reference {
         if value.starts_with("http://") || value.starts_with("https://") {
             let rest = value.split_once("://")?.1.split(['?', '#']).next()?;
             let mut parts = rest.split('/').filter(|p| !p.is_empty());
-            if !parts.next()?.eq_ignore_ascii_case("github.com") {
+            if !parts
+                .next()?
+                .eq_ignore_ascii_case(&crate::github::web_host())
+            {
                 return None;
             }
             path = parts.map(str::to_string).collect();

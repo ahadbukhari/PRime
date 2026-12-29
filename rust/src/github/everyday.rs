@@ -35,6 +35,12 @@ const ISSUE_FORM: &str = r#"query($owner: String!, $name: String!) {
 fn commit_summary(v: &Value) -> Commit {
     let message = text(&v["commit"]["message"]);
     Commit {
+        parents: v["parents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| text(&p["sha"]))
+            .collect(),
         sha: text(&v["sha"]),
         headline: message.lines().next().unwrap_or("").into(),
         author: v["author"]["login"]
@@ -250,4 +256,55 @@ impl Client {
         self.send(Request::new("POST", format!("/repos/{repo}/issues")).body(body))
             .map(drop)
     }
+}
+
+impl Client {
+    pub fn pull_template(&self, repo: &str) -> Option<String> {
+        let (owner, name) = repo.split_once('/')?;
+        let variables = json!({"owner":owner,"name":name});
+        let query = r#"query($owner:String!, $name:String!) {
+          repository(owner:$owner,name:$name) {
+            pullRequestTemplates { filename body }
+          }
+        }"#;
+        match self.graphql(query, variables.clone()) {
+            Ok(answer) => select_template(&answer["repository"]["pullRequestTemplates"]),
+            // Older servers may not expose the templates field.
+            Err(super::Error::Api(_)) => {
+                let files = r#"query($owner:String!, $name:String!) {
+                  repository(owner:$owner,name:$name) {
+                    config: object(expression:"HEAD:.github/PULL_REQUEST_TEMPLATE.md") { ... on Blob { text } }
+                    root: object(expression:"HEAD:PULL_REQUEST_TEMPLATE.md") { ... on Blob { text } }
+                    docs: object(expression:"HEAD:docs/PULL_REQUEST_TEMPLATE.md") { ... on Blob { text } }
+                    lower: object(expression:"HEAD:.github/pull_request_template.md") { ... on Blob { text } }
+                  }
+                }"#;
+                let result = self.graphql(files, variables).ok()?;
+                ["config", "root", "docs", "lower"]
+                    .into_iter()
+                    .find_map(|k| result["repository"][k]["text"].as_str().map(String::from))
+            }
+            _ => None,
+        }
+    }
+}
+fn select_template(data: &Value) -> Option<String> {
+    let templates = data.as_array()?;
+    templates
+        .iter()
+        .find(|v| {
+            v["filename"]
+                .as_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case("pull_request_template.md"))
+        })
+        .or_else(|| templates.first())?["body"]
+        .as_str()
+        .map(String::from)
+}
+
+#[test]
+fn prefer_default_template() {
+    let templates = json!([{"filename":"bug.md","body":"bug"},{"filename":"PULL_REQUEST_TEMPLATE.md","body":"default"}]);
+    assert_eq!(select_template(&templates).as_deref(), Some("default"));
+    assert!(select_template(&json!([])).is_none());
 }

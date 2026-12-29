@@ -783,12 +783,59 @@ impl Main {
             cx,
         );
 
+        let branch = self
+            .store
+            .repo_or_stub(name)
+            .default_branch
+            .unwrap_or_else(|| "HEAD".into());
         let run_rows: Vec<AnyElement> = workflows
             .iter()
             .enumerate()
             .filter(|(_, w)| w.state == "active")
             .map(|(index, workflow)| {
                 let (repo, workflow) = (name.to_string(), workflow.clone());
+                if self.demo && workflow.id == 2 {
+                    return muted("Release · Automatic only")
+                        .p(px(7.))
+                        .into_any_element();
+                }
+                if self.menu == Some("run-workflow") && !self.demo {
+                    let (r, p, b) = (repo.clone(), workflow.path.clone(), branch.clone());
+                    let key = format!("manual:{r}:{b}:{p}");
+                    // Bound concurrent reads on repositories with many workflows.
+                    if self
+                        .store
+                        .data
+                        .iter()
+                        .filter(|(k, v)| k.starts_with("manual:") && v.loading)
+                        .count()
+                        >= 4
+                        && self.store.data.get(&key).is_none_or(|v| v.value.is_none())
+                    {
+                        return muted(format!("{} · Checking…", workflow.name))
+                            .p(px(7.))
+                            .into_any_element();
+                    }
+                    let (manual, error) = self.want(&key, cx, move |c| {
+                        Ok(serde_json::json!(crate::dispatch::inputs(
+                            &c.workflow_source(&p, &r, &b)?
+                        )
+                        .is_some()))
+                    });
+                    if manual == Some(false.into()) || manual.is_none() && error.is_none() {
+                        return muted(format!(
+                            "{} · {}",
+                            workflow.name,
+                            if manual.is_none() {
+                                "Checking…"
+                            } else {
+                                "Automatic only"
+                            }
+                        ))
+                        .p(px(7.))
+                        .into_any_element();
+                    }
+                }
                 self.menu_row(
                     ("dispatch", index),
                     false,
@@ -856,7 +903,7 @@ impl Main {
             .store
             .repo
             .get(name)
-            .and_then(|r| r.runs.value.clone())
+            .and_then(|r| r.builds.value.clone().or_else(|| r.runs.value.clone()))
             .unwrap_or_default()
             .into_iter()
             .filter(|r| r.event == "release")
@@ -864,6 +911,33 @@ impl Main {
         let releases = load.and_then(|l| l.value.clone());
         let error = load.and_then(|l| l.error.clone());
         let repo = name.to_string();
+        let mut history = Vec::new();
+        for (index, run) in builds.iter().cloned().enumerate() {
+            let label = format!(
+                "{} · #{} · {}",
+                run.head_branch.as_deref().unwrap_or("Release"),
+                run.run_number,
+                run.state().label()
+            );
+            history.push(self.menu_row(
+                ("build-history", index),
+                false,
+                label,
+                cx,
+                move |this, _, cx| this.open(Route::Run(Box::new(run.clone())), cx),
+            ));
+        }
+        let builds_error = self
+            .store
+            .repo
+            .get(name)
+            .and_then(|r| r.builds.error.clone());
+        let history = self.drop_down(
+            "release-history",
+            Btn::new(format!("Release builds ({})", history.len())).enabled(!history.is_empty()),
+            history,
+            cx,
+        );
         let new = self.button(
             "new-release",
             Btn::new("Draft a new release").icon("plus").primary(),
@@ -875,7 +949,15 @@ impl Main {
             .flex_col()
             .flex_none()
             .gap(px(10.))
-            .child(div().flex().justify_end().child(new));
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .justify_end()
+                    .child(history)
+                    .child(new),
+            )
+            .children(builds_error.map(|e| problem(&e)));
         list = list.children(error.clone().map(|e| problem(&e)));
         let Some(releases) = releases else {
             return list
@@ -1212,15 +1294,46 @@ impl Main {
                     }
                     let Some(log) = &log else { continue };
                     jobs_card = jobs_card.child(match (&log.value, &log.error) {
-                        (Some(text), _) => {
-                            // The end of a log is where it went wrong.
+                        (Some(output), _) => {
+                            let text = &output.tail;
                             let lines: Vec<&str> = text.lines().collect();
                             let start = lines.len().saturating_sub(400);
-                            let shown = lines[start..].join("\n");
+                            let active = job.status != "completed" && run.state().active();
+                            let shown = if active {
+                                lines[start..]
+                                    .iter()
+                                    .rev()
+                                    .copied()
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            } else {
+                                lines[start..].join("\n")
+                            };
+                            let start = start + output.earlier;
+                            let failures = output.failures.clone();
+                            let errors = self.small(
+                                ("log-errors", index),
+                                "Jump to errors",
+                                cx,
+                                move |this, _, cx| {
+                                    this.report(
+                                        super::tools::Report::Text(
+                                            "Failure context".into(),
+                                            failures.clone(),
+                                        ),
+                                        cx,
+                                    )
+                                },
+                            );
                             let all = text.clone();
                             let copy = self.button(
                                 ("copy-log", index),
-                                Btn::new("Copy whole log").icon("copy"),
+                                Btn::new(if output.earlier > 0 {
+                                    "Copy last 1,500 lines"
+                                } else {
+                                    "Copy whole log"
+                                })
+                                .icon("copy"),
                                 cx,
                                 move |this, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(all.clone()));
@@ -1232,7 +1345,17 @@ impl Main {
                                 .flex_col()
                                 .gap(px(6.))
                                 .pl(px(28.))
-                                .child(div().flex().child(copy))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(px(6.))
+                                        .child(copy)
+                                        .child(errors)
+                                        .when(active, |d| {
+                                            d.child(faint("Newest first · refreshes every 10s"))
+                                        }),
+                                )
                                 .when(start > 0, |d| {
                                     d.child(faint(format!("{start} earlier lines not shown")))
                                 })
@@ -1243,6 +1366,9 @@ impl Main {
                                         .bg(rgba(t.raise))
                                         .child(shown),
                                 )
+                        }
+                        (None, Some(_)) if run.state().active() => {
+                            muted("Following steps · waiting for GitHub to publish log output…")
                         }
                         (None, Some(error)) => problem(error),
                         _ => busy(),

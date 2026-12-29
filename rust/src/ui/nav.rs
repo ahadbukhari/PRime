@@ -322,6 +322,21 @@ impl Main {
             )
             .into_any_element(),
         );
+        if self.section(&mut rows, "SAVED SEARCHES", false, cx) {
+            for (index, (title, query)) in self.store.personal.searches.iter().enumerate() {
+                let (title, query) = (title.clone(), query.clone());
+                rows.push(
+                    self.small(("saved", index), title.clone(), cx, move |this, _, cx| {
+                        this.show_search(title.clone(), query.clone(), cx)
+                    }),
+                );
+            }
+            rows.push(
+                self.small("save-query", "+ Save search", cx, |this, w, cx| {
+                    this.new_search(w, cx)
+                }),
+            );
+        }
         let filter = self.fields.filter_repos.read(cx).value().to_lowercase();
         let pinned = self.settings.pinned.clone();
         let shown: Vec<&String> = pinned
@@ -416,7 +431,9 @@ impl Main {
                 false,
                 "Your GitHub Profile",
                 cx,
-                move |_, _, cx| cx.open_url(&format!("https://github.com/{login}")),
+                move |_, _, cx| {
+                    cx.open_url(&format!("https://{}/{login}", crate::github::web_host()))
+                },
             ),
             self.menu_row("account-out", false, "Sign Out", cx, |this, _, _| {
                 let text = if this.demo {

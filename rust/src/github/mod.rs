@@ -48,6 +48,7 @@ pub fn api_error(message: impl Into<String>) -> Error {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Credential {
+    pub host: String,
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires: Option<crate::model::Date>,
@@ -72,6 +73,94 @@ impl Credential {
 
     pub fn cache_key(&self) -> &str {
         self.session.as_deref().unwrap_or(&self.access_token)
+    }
+}
+
+pub fn server(input: &str) -> Result<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(String::new());
+    }
+    let host = input
+        .strip_prefix("https://")
+        .unwrap_or(input)
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    if host == "github.com" {
+        return Ok(String::new());
+    }
+    if host.len() > 253
+        || !host.contains('.')
+        || host.split('.').any(|part| {
+            part.is_empty()
+                || part.len() > 63
+                || part.starts_with('-')
+                || part.ends_with('-')
+                || !part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return Err(api_error(
+            "Enter the Enterprise hostname only, for example git.example.org.",
+        ));
+    }
+    Ok(host)
+}
+
+fn api_url(host: &str, path: &str, upload: bool) -> Result<String> {
+    let host = server(host)?;
+    let base = if host.is_empty() {
+        if upload {
+            "https://uploads.github.com".into()
+        } else {
+            "https://api.github.com".into()
+        }
+    } else if upload {
+        format!("https://{host}/api/uploads")
+    } else if path == "/graphql" {
+        format!("https://{host}/api")
+    } else {
+        format!("https://{host}/api/v3")
+    };
+    Ok(format!("{base}{path}"))
+}
+
+// Only for constructing web links. Authenticated requests always use their own credential.
+static WEB: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+pub fn set_server(host: &str) {
+    *WEB.write().unwrap() = host.into();
+}
+pub fn web_host() -> String {
+    let host = WEB.read().unwrap();
+    if host.is_empty() {
+        "github.com".into()
+    } else {
+        host.clone()
+    }
+}
+
+#[test]
+fn enterprise_routes() {
+    assert_eq!(
+        api_url("git.example.org", "/graphql", false).unwrap(),
+        "https://git.example.org/api/graphql"
+    );
+    assert_eq!(
+        api_url("git.example.org", "/user", false).unwrap(),
+        "https://git.example.org/api/v3/user"
+    );
+    assert_eq!(
+        api_url("", "/user", false).unwrap(),
+        "https://api.github.com/user"
+    );
+    for bad in [
+        "a.b@other.tld",
+        "http://git.example.org",
+        "host.tld/path",
+        "x.y?z",
+        "x.y#z",
+        "x.y:123",
+    ] {
+        assert!(server(bad).is_err());
     }
 }
 
@@ -215,12 +304,11 @@ impl Client {
     }
 
     fn perform(&self, request: &Request, token: &str) -> Result<ureq::http::Response<ureq::Body>> {
-        let host = if request.upload.is_some() {
-            "uploads.github.com"
-        } else {
-            "api.github.com"
-        };
-        let url = format!("https://{host}{}", request.path);
+        let url = api_url(
+            &self.credential().host,
+            &request.path,
+            request.upload.is_some(),
+        )?;
         let kind = if request.upload.is_some() {
             "application/octet-stream"
         } else {

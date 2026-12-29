@@ -141,6 +141,8 @@ pub fn forget_drafts() {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Session {
+    #[serde(default)]
+    host: String,
     access_token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
@@ -156,6 +158,7 @@ const YEAR_2001: i64 = 978_307_200;
 impl From<&Credential> for Session {
     fn from(c: &Credential) -> Self {
         Self {
+            host: c.host.clone(),
             access_token: c.access_token.clone(),
             refresh_token: c.refresh_token.clone(),
             expires: c.expires.map(|e| (e.timestamp() - YEAR_2001) as f64),
@@ -167,6 +170,7 @@ impl From<&Credential> for Session {
 impl From<Session> for Credential {
     fn from(s: Session) -> Self {
         Self {
+            host: s.host.clone(),
             access_token: s.access_token,
             refresh_token: s.refresh_token,
             expires: s
@@ -406,5 +410,42 @@ mod tests {
                 "range":{"path":"a.rs","side":"LEFT","line":3}}]}}"#,
         );
         assert_eq!(drafts["PR_1"].comments[0].range.side, Side::Left);
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Personal {
+    pub searches: std::collections::BTreeMap<String, String>,
+    pub notes: HashMap<String, (String, String)>,
+    pub snoozed: HashMap<String, (Date, Notification)>,
+    pub model: String,
+}
+pub fn personal(owner: &str) -> Personal {
+    read(support().join(format!("local-{owner}.json"))).unwrap_or_default()
+}
+pub fn save_personal(owner: &str, data: &Personal) -> std::io::Result<()> {
+    write(support().join(format!("local-{owner}.json")), data)
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::Personal;
+    #[test]
+    fn local_state_round_trip() {
+        let mut state = Personal::default();
+        state
+            .notes
+            .insert("issue:a/b".into(), ("title".into(), "body".into()));
+        state
+            .notes
+            .insert("pull:a/b".into(), ("draft".into(), "body2".into()));
+        state
+            .searches
+            .insert("Waiting".into(), "review-requested:@me".into());
+        let restored: Personal =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(restored.notes, state.notes);
+        assert_eq!(restored.searches, state.searches);
     }
 }

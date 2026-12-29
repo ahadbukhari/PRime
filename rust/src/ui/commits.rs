@@ -24,6 +24,7 @@ impl Main {
         index: usize,
         repo: &str,
         commit: &Commit,
+        lanes: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = th();
@@ -39,7 +40,12 @@ impl Main {
         .py(px(6.))
         .rounded(px(6.))
         .hover(|d| d.bg(rgba(t.raise_2)))
-        .child(icon("commit", 14., t.text_3))
+        .child(
+            div()
+                .font_family("Menlo")
+                .text_color(rgb(t.text_2))
+                .child(lanes.replace(' ', "\u{a0}")),
+        )
         .child(
             div()
                 .flex_1()
@@ -68,9 +74,12 @@ impl Main {
             rows.push(problem(error).into_any_element());
         }
         match found {
-            Some(commits) => {
-                for (index, commit) in commits.iter().enumerate() {
-                    rows.push(self.commit_row(index, repo, commit, cx));
+            Some(mut commits) => {
+                if key.starts_with("pr:") {
+                    commits.reverse();
+                }
+                for (index, (commit, lanes)) in commits.iter().zip(graph(&commits)).enumerate() {
+                    rows.push(self.commit_row(index, repo, commit, lanes, cx));
                 }
                 if commits.is_empty() {
                     rows.push(muted("No commits.").p(px(10.)).into_any_element());
@@ -117,7 +126,12 @@ impl Main {
             .flex_col()
             .flex_none()
             .gap(px(8.))
-            .child(div().flex().child(picker))
+            .child(div().flex().gap(px(8.)).child(picker).child({
+                let repo = name.to_string();
+                self.small("analytics", "Insights", cx, move |this, _, cx| {
+                    this.insights(repo.clone(), cx)
+                })
+            }))
             .child(card().flex_none().p(px(4.)).children(rows))
             .into_any_element()
     }
@@ -170,7 +184,11 @@ impl Main {
             }
             .into_any_element();
         };
-        let url = format!("https://github.com/{repo}/commit/{}", detail.commit.sha);
+        let url = format!(
+            "https://{}/{repo}/commit/{}",
+            crate::github::web_host(),
+            detail.commit.sha
+        );
         let web = url.clone();
         let open = self.button(
             "commit-web",
@@ -309,4 +327,55 @@ pub(super) fn file_diffs(files: &[ChangedFile]) -> Vec<Div> {
         blocks.push(block);
     }
     blocks
+}
+
+// One lane per outstanding parent. Rejoin an existing lane at a shared ancestor.
+fn graph(commits: &[Commit]) -> Vec<String> {
+    let mut lanes: Vec<&str> = Vec::new();
+    commits
+        .iter()
+        .map(|c| {
+            let at = lanes.iter().position(|s| *s == c.sha).unwrap_or_else(|| {
+                lanes.push(&c.sha);
+                lanes.len() - 1
+            });
+            let mut line: String = (0..lanes.len())
+                .map(|i| if i == at { "● " } else { "│ " })
+                .collect();
+            lanes.remove(at);
+            let mut insert = at;
+            for p in &c.parents {
+                if let Some(i) = lanes.iter().position(|s| *s == p) {
+                    line.push_str(if i < at { "╯ " } else { "╰ " });
+                } else {
+                    if insert > at {
+                        line.push_str("╲ ")
+                    }
+                    lanes.insert(insert, p);
+                    insert += 1;
+                }
+            }
+            line
+        })
+        .collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::graph;
+    use crate::model::Commit;
+    #[test]
+    fn fork_and_join() {
+        let make = |sha: &str, p: Vec<&str>| Commit {
+            sha: sha.into(),
+            parents: p.into_iter().map(String::from).collect(),
+            ..Default::default()
+        };
+        let g = graph(&[
+            make("m", vec!["a", "b"]),
+            make("a", vec!["p"]),
+            make("b", vec!["p"]),
+            make("p", vec![]),
+        ]);
+        assert_eq!(g, ["● ╲ ", "● │ ", "│ ● ╯ ", "● "]);
+    }
 }

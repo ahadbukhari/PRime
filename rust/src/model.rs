@@ -1165,7 +1165,11 @@ impl Notification {
             "RepositoryInvitation" => "/invitations".into(),
             _ => String::new(),
         };
-        Some(format!("https://github.com/{}{suffix}", self.repo))
+        Some(format!(
+            "https://{}/{}{suffix}",
+            crate::github::web_host(),
+            self.repo
+        ))
     }
 
     pub fn type_name(&self) -> &str {
@@ -1274,6 +1278,7 @@ pub enum CommentKind {
 
 #[derive(Clone, Default, Debug)]
 pub struct Commit {
+    pub parents: Vec<String>,
     pub sha: String,
     pub headline: String,
     pub author: String,
@@ -1452,5 +1457,71 @@ mod unbase64_tests {
         assert_eq!(unbase64(&base64(&all)).unwrap(), all);
         assert_eq!(unbase64("Zg==").unwrap(), b"f");
         assert_eq!(unbase64("!"), None);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct JobLog {
+    pub tail: String,
+    pub failures: String,
+    pub earlier: usize,
+}
+impl JobLog {
+    pub fn new(text: &str) -> Self {
+        let lines: Vec<_> = text.lines().collect();
+        let earlier = lines.len().saturating_sub(1500);
+        Self {
+            tail: lines[earlier..].join("\n"),
+            failures: error_lines(text),
+            earlier,
+        }
+    }
+}
+fn error_lines(text: &str) -> String {
+    let lines: Vec<_> = text.lines().collect();
+    let mut out = String::new();
+    let mut end = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        if [
+            "##[error]",
+            "error:",
+            "fatal:",
+            "failed",
+            "panic",
+            "exit code ",
+        ]
+        .iter()
+        .any(|p| lower.contains(p))
+        {
+            let start = i.saturating_sub(3).max(end);
+            if start > end {
+                out.push_str("…\n");
+            }
+            end = (i + 4).min(lines.len());
+            for (j, l) in lines[start..end].iter().enumerate() {
+                out.push_str(&format!("{}  {l}\n", start + j + 1));
+            }
+            if out.len() > 60000 {
+                out.push_str("More errors in the full log.");
+                break;
+            }
+        }
+    }
+    if out.is_empty() {
+        "No failure markers in the available log.".into()
+    } else {
+        out
+    }
+}
+#[cfg(test)]
+mod log_tests {
+    use super::error_lines;
+    #[test]
+    fn early_error() {
+        assert!(
+            error_lines(&format!("before\n##[error]bad\n{}", "ok\n".repeat(600)))
+                .contains("2  ##[error]bad")
+        );
     }
 }

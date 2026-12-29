@@ -46,6 +46,7 @@ fn credential(answer: &Value, session: Option<String>) -> Option<Credential> {
     let token = answer["access_token"].as_str().filter(|t| !t.is_empty())?;
     match answer["refresh_token"].as_str().filter(|t| !t.is_empty()) {
         Some(refresh) => Some(Credential {
+            host: String::new(),
             access_token: token.into(),
             refresh_token: Some(refresh.into()),
             expires: answer["expires_in"]

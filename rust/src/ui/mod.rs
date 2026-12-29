@@ -1,6 +1,7 @@
 //! The window: the bar along the top, the repository list, the page and what was picked from it.
 
 mod admin;
+mod checkout;
 mod commits;
 mod community;
 mod controls;
@@ -22,6 +23,7 @@ mod settings;
 mod setup;
 mod sheets;
 mod theme;
+mod tools;
 
 pub use diffview::DiffPane;
 pub use quick::QuickPanel;
@@ -65,6 +67,7 @@ actions!(
 /// The text fields that stay between pictures.
 pub struct Fields {
     pub search: Entity<InputState>,
+    pub server: Entity<InputState>,
     pub token: Entity<InputState>,
     /// The comment under a conversation.
     pub comment: Entity<TextareaState>,
@@ -88,6 +91,7 @@ impl Fields {
         };
         Self {
             search: line("Search (⌘F)", window, cx),
+            server: line("Enterprise hostname (blank for github.com)", window, cx),
             token: cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("ghp_…")
@@ -96,7 +100,7 @@ impl Fields {
             comment: cx
                 .new(|cx| TextareaState::new(window, cx).placeholder("Leave a comment (Markdown)")),
             reply: cx.new(|cx| TextareaState::new(window, cx).placeholder("Write a comment")),
-            quick: line("Jump to a repository, pull request or issue…", window, cx),
+            quick: line("Search or type > for commands…", window, cx),
             filter_files: line("Filter files", window, cx),
             filter_repos: line("Filter repositories", window, cx),
             filter_settings: line("Find a setting", window, cx),
@@ -152,6 +156,16 @@ impl Main {
                 _ => {}
             },
         )
+        .detach();
+        cx.observe(&self.fields.comment, |this, field, cx| {
+            if !this.diff.item.is_empty() && this.signed_in {
+                this.save_note(
+                    format!("comment:{}", this.diff.item),
+                    String::new(),
+                    field.read(cx).value().to_string(),
+                );
+            }
+        })
         .detach();
         cx.observe_window_appearance(window, |this, window, cx| {
             theme::follow(this.settings.appearance, window, cx);
@@ -419,6 +433,9 @@ impl Render for Main {
         let t = th();
         if std::mem::take(&mut self.search_reset) {
             set_text(&self.fields.search, "", window, cx);
+        }
+        if self.signed_in && !self.fields.token.read(cx).value().is_empty() {
+            set_text(&self.fields.token, "", window, cx);
         }
         self.follow_item(window, cx);
         self.land(cx);

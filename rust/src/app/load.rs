@@ -416,7 +416,12 @@ impl Main {
                 let since = self.store.inbox.fetched_at;
                 items
                     .iter()
-                    .filter(|n| n.unread && n.alertable() && n.updated_at > since)
+                    .filter(|n| {
+                        !self.store.personal.snoozed.contains_key(&n.id)
+                            && n.unread
+                            && n.alertable()
+                            && n.updated_at > since
+                    })
                     .take(3)
                     .cloned()
                     .collect()
@@ -693,8 +698,7 @@ impl Main {
             RepoTab::Discussions | RepoTab::Security | RepoTab::Branches | RepoTab::Settings => {}
             RepoTab::Releases => {
                 load!(releases, |c: &Client, repo: &str| c.releases(repo));
-                // For how each release's build went.
-                load!(runs, |c: &Client, repo: &str| c.runs(repo, 30));
+                load!(builds, |c: &Client, repo: &str| c.builds(repo));
             }
         }
     }
@@ -815,7 +819,11 @@ impl Main {
             return;
         }
         let data = self.store.run_data.entry(run.id).or_default();
-        if data.jobs.loading || (data.jobs.value.is_some() && !again) {
+        if data.jobs.loading
+            || (data.jobs.value.is_some()
+                && !again
+                && !data.run.as_ref().is_some_and(|r| r.state().active()))
+        {
             return;
         }
         data.jobs.loading = true;
@@ -1067,8 +1075,9 @@ impl Main {
         self.pictures.insert(login.into(), Picture::Loading);
         let login = login.to_string();
         cx.spawn(async move |this, cx| {
-            let url = crate::github::picture_url(&login)
-                .unwrap_or_else(|| format!("https://github.com/{login}.png?size=64"));
+            let url = crate::github::picture_url(&login).unwrap_or_else(|| {
+                format!("https://{}/{login}.png?size=64", crate::github::web_host())
+            });
             let found = cx
                 .background_executor()
                 .spawn(async move { crate::github_picture(&url) })

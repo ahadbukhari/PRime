@@ -51,7 +51,7 @@ pub const PROJECT_FIELDS: &str = r#"query($id: ID!) {
 fn find(c: &Client, typed: &str, here: &str) -> Result<String, Error> {
     let typed = typed
         .trim()
-        .trim_start_matches("https://github.com/")
+        .trim_start_matches(&format!("https://{}/", crate::github::web_host()))
         .replace("/issues/", "#")
         .replace("/pull/", "#");
     let (repo, number) = typed.split_once('#').unwrap_or(("", &typed));

@@ -349,6 +349,7 @@ pub struct RepoData {
     pub pr_pages: usize,
     pub issue_pages: usize,
     pub releases: Load<Vec<Release>>,
+    pub builds: Load<Vec<Run>>,
     pub branches: Load<Vec<Branch>>,
     pub workflows: Load<Vec<Workflow>>,
     pub runs: Load<Vec<Run>>,
@@ -360,7 +361,7 @@ pub struct RunData {
     pub jobs: Load<Vec<Job>>,
     pub artifacts: Load<Vec<Artifact>>,
     pub open_job: Option<i64>,
-    pub logs: HashMap<i64, Load<String>>,
+    pub logs: HashMap<i64, Load<JobLog>>,
 }
 
 pub enum Picture {
@@ -372,6 +373,7 @@ pub enum Picture {
 /// Everything read for the signed in account. Signing out replaces it.
 #[derive(Default)]
 pub struct Store {
+    pub personal: crate::persist::Personal,
     pub viewer: Option<Viewer>,
     pub pulls: HashMap<PrFilter, ItemPages>,
     pub issues: ItemPages,
@@ -418,7 +420,7 @@ impl Store {
     pub fn repo_or_stub(&self, name: &str) -> Repo {
         self.repo_named(name).cloned().unwrap_or_else(|| Repo {
             full_name: name.into(),
-            url: format!("https://github.com/{name}"),
+            url: format!("https://{}/{name}", crate::github::web_host()),
             ..Repo::default()
         })
     }
@@ -431,7 +433,11 @@ impl Store {
     }
 
     pub fn unread(&self) -> usize {
-        self.inbox.items.iter().filter(|n| n.unread).count()
+        self.inbox
+            .items
+            .iter()
+            .filter(|n| n.unread && !self.personal.snoozed.contains_key(&n.id))
+            .count()
     }
 
     /// Every pull request and issue in memory, once each, newest first.

@@ -389,6 +389,9 @@ impl Main {
                             .text_size(px(17.))
                             .child(item.title.clone()),
                     )
+                    .when(item.kind == ItemKind::PullRequest, |d| {
+                        d.child(self.pull_tools(&item, cx))
+                    })
                     .children(rename)
                     .child(copy)
                     .child(open)

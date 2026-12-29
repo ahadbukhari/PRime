@@ -236,7 +236,8 @@ impl Main {
             .items
             .iter()
             .filter(|n| {
-                (!inbox.unread_only || n.unread)
+                !self.store.personal.snoozed.contains_key(&n.id)
+                    && (!inbox.unread_only || n.unread)
                     && reason_matches(inbox.reason, &n.reason)
                     && n.matches(search)
             })
@@ -430,7 +431,13 @@ impl Main {
             None => note.title.clone(),
         };
         let route = Route::Notification(Box::new(note.clone()));
+        let chosen = note.clone();
         list_row(("note", index), lead, &head, under, selected)
+            .child(
+                self.button(("later", index), Btn::new("…"), cx, move |this, w, cx| {
+                    this.later(chosen.clone(), w, cx)
+                }),
+            )
             .children(read)
             .child(done)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -636,6 +643,43 @@ impl Main {
                     rows.push(problem(error).mx(px(8.)).into_any_element());
                 }
                 let notes = self.listed_notifications(&search);
+                let mut options = vec![];
+                for (index, label) in [
+                    "Mark filtered as read",
+                    "Mark filtered as done",
+                    "Snooze filtered for 1 hour",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let batch = notes.clone();
+                    options.push(self.menu_row(("batch",index),false,label,cx,move|this,_,_|{
+let batch=batch.clone();this.confirm(label,format!("Apply to all {} loaded matching threads, including collapsed groups?",batch.len()),"Apply",move |this,cx|this.batch(batch.clone(),index,cx));
+}));
+                }
+                for (i, (id, (until, n))) in self.store.personal.snoozed.iter().enumerate() {
+                    let id = id.clone();
+                    options.push(self.menu_row(
+                        ("wake", i),
+                        false,
+                        format!(
+                            "Wake · {} · {}",
+                            until.with_timezone(&chrono::Local).format("%a %H:%M"),
+                            n.title
+                        ),
+                        cx,
+                        move |this, _, cx| {
+                            if let Some((date, _)) = this.store.personal.snoozed.get_mut(&id) {
+                                *date = chrono::Utc::now();
+                            }
+                            this.wake_notes(cx)
+                        },
+                    ))
+                }
+                head_buttons.push(
+                    self.drop_down("inbox-actions", Btn::new("Actions"), options, cx)
+                        .into_any_element(),
+                );
                 if notes.is_empty() {
                     let text = if self.store.inbox.loading {
                         "Loading…"

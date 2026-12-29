@@ -695,6 +695,13 @@ impl Client {
             .map(drop)
     }
 
+    pub fn mute_thread(&self, id: &str) -> Result<()> {
+        self.notification_request(
+            Request::new("PUT", format!("{}/subscription", Self::thread_path(id)?))
+                .body(json!({"ignored":true})),
+        )
+        .map(drop)
+    }
     pub fn mark_done(&self, id: &str) -> Result<()> {
         self.notification_request(Request::new("DELETE", Self::thread_path(id)?))
             .map(drop)
@@ -919,6 +926,12 @@ impl Client {
             .map_err(|_| api_error("Unexpected response from GitHub."))
     }
 
+    pub fn builds(&self, repo: &str) -> Result<Vec<Run>> {
+        self.listed(
+            format!("/repos/{repo}/actions/runs?event=release&per_page=100"),
+            "workflow_runs",
+        )
+    }
     pub fn runs(&self, repo: &str, limit: usize) -> Result<Vec<Run>> {
         self.listed(
             format!("/repos/{repo}/actions/runs?per_page={limit}"),
@@ -948,15 +961,14 @@ impl Client {
     }
 
     /// The end of a job's log.
-    pub fn job_log(&self, job: i64, repo: &str) -> Result<String> {
+    pub fn job_log(&self, job: i64, repo: &str) -> Result<JobLog> {
         // The redirect to the log's own host is followed without the token.
         let body = self.send(Request::new(
             "GET",
             format!("/repos/{repo}/actions/jobs/{job}/logs"),
         ))?;
         let text = String::from_utf8_lossy(&body);
-        let lines: Vec<&str> = text.lines().collect();
-        Ok(lines[lines.len().saturating_sub(1500)..].join("\n"))
+        Ok(JobLog::new(&text))
     }
 
     pub fn artifacts(&self, run: i64, repo: &str) -> Result<Vec<Artifact>> {

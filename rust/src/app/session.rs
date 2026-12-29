@@ -92,7 +92,15 @@ impl Main {
             self.sign_in.message = Some("Paste a token first.".into());
             return;
         }
-        self.connect(Credential::token(token), false, cx);
+        let mut credential = Credential::token(token);
+        match crate::github::server(&self.fields.server.read(cx).value()) {
+            Ok(host) => credential.host = host,
+            Err(e) => {
+                self.sign_in.message = Some(e.to_string());
+                return;
+            }
+        }
+        self.connect(credential, false, cx);
     }
 
     /// Checks the credential with GitHub before using it.
@@ -185,7 +193,12 @@ impl Main {
         self.reset();
         self.remember = remember;
         let credential = client.credential();
-        let owner = persist::owner(credential.cache_key());
+        crate::github::set_server(&credential.host);
+        let owner = if credential.host.is_empty() {
+            persist::owner(credential.cache_key())
+        } else {
+            persist::owner(&format!("{}:{}", credential.host, credential.cache_key()))
+        };
         if remember {
             if persist::save_connection(&credential).is_err() {
                 self.banner = Some("Couldn’t save the GitHub connection on this Mac.".into());
@@ -202,6 +215,7 @@ impl Main {
             self.store.picked_branch = workspace.branches;
             self.location = workspace.location;
         }
+        self.store.personal = persist::personal(&owner);
         self.owner = Some(owner);
         self.store.viewer = Some(viewer);
         self.client = Some(client);
@@ -273,6 +287,11 @@ impl Main {
 
     pub fn sign_out(&mut self, message: Option<String>) {
         if !self.demo {
+            if let Some(owner) = &self.owner {
+                self.store.personal.notes.clear();
+                self.store.personal.snoozed.clear();
+                let _ = persist::save_personal(owner, &self.store.personal);
+            }
             persist::forget_drafts();
             persist::forget_connection();
             persist::clear_caches();
@@ -289,7 +308,11 @@ impl Main {
         self.generation += 1;
         self.client = None;
         self.owner = None;
+        crate::github::set_server("");
         self.signed_in = false;
+        self.diff = Default::default();
+        self.pictures.clear();
+        self.writing = false;
         self.demo = false;
         self.store = Default::default();
         self.store.inbox.unread_only = self.settings.unread_only;
@@ -389,6 +412,7 @@ impl Main {
                     if this.generation != generation {
                         return false;
                     }
+                    this.wake_notes(cx);
                     if Utc::now() >= due && !this.refreshing {
                         // Repositories and projects change slowly, so they are read less often.
                         this.refresh(tick.is_multiple_of(10), cx);

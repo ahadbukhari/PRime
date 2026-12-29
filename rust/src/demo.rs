@@ -512,6 +512,11 @@ fn history_of() -> Vec<Commit> {
     ]
     .into_iter()
     .map(|(sha, headline, author, age)| Commit {
+        parents: match sha {
+            "4f2a9c1d8e7b" => vec!["9b3d5e20aa14".into(), "1c7f0a9b2d33".into()],
+            "9b3d5e20aa14" => vec!["1c7f0a9b2d33".into()],
+            _ => vec![],
+        },
         sha: sha.into(),
         headline: headline.into(),
         author: author.into(),
@@ -626,7 +631,7 @@ fn run_data(run: &Run) -> RunData {
         run: Some(run.clone()),
         logs: jobs
             .iter()
-            .map(|j| (j.id, Load::ready(log.to_string())))
+            .map(|j| (j.id, Load::ready(JobLog::new(if j.conclusion.as_deref()==Some("failure"){"Run tests\n##[error]failed to upload artifact\nProcess exited with exit code 1"}else{log}))))
             .collect(),
         jobs: Load::ready(jobs),
         artifacts: Load::ready(vec![Artifact {

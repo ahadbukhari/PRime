@@ -76,12 +76,15 @@ impl Main {
             let connecting = self.sign_in.connecting;
             let browser = self.button(
                 "browser-sign-in",
-                Btn::new("Sign in with GitHub")
+                Btn::new("Sign in with GitHub.com")
                     .icon("github")
                     .primary()
                     .busy(connecting),
                 cx,
-                |this, _, cx| this.browser_sign_in(cx),
+                |this, _, cx| {
+ if !this.fields.server.read(cx).value().trim().is_empty(){this.sign_in.message=Some("For Enterprise, use the token field below. Clear the hostname to use browser sign-in.".into());return}
+ this.browser_sign_in(cx)
+ },
             );
             let token = self.button(
                 "token-sign-in",
@@ -96,11 +99,19 @@ impl Main {
                 "new-token",
                 Btn::new("Create a token").icon("open"),
                 cx,
-                |_, _, cx| cx.open_url(NEW_TOKEN),
+                |this, _, cx| {
+                    if let Ok(host) = crate::github::server(&this.fields.server.read(cx).value()) {
+                        cx.open_url(&NEW_TOKEN.replace(
+                            "github.com",
+                            if host.is_empty() { "github.com" } else { &host },
+                        ))
+                    }
+                },
             );
             body = body
                 .child(browser)
-                .child(faint("or use a classic personal access token"))
+                .child(faint("or use a classic personal access token over HTTPS"))
+                .child(Input::new(&self.fields.server))
                 .child(
                     div()
                         .flex()

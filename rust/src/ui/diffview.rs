@@ -246,7 +246,13 @@ impl Main {
         if self.diff.item != item.id {
             let id = item.id.clone();
             self.diff.switch_to(&id);
-            super::set_area(&self.fields.comment, "", window, cx);
+            let body = self
+                .store
+                .personal
+                .notes
+                .get(&format!("comment:{id}"))
+                .map_or("", |v| v.1.as_str());
+            super::set_area(&self.fields.comment, body, window, cx);
             super::set_area(&self.fields.reply, "", window, cx);
             super::set_text(&self.fields.filter_files, "", window, cx);
         }
