@@ -1,4 +1,4 @@
-//! The data the app works with: what `PRime/Models` holds in the Swift app.
+//! GitHub data models.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

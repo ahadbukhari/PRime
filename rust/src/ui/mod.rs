@@ -48,7 +48,7 @@ const FONTS: [&[u8]; 5] = [
 ];
 
 actions!(
-    prime,
+    primerust,
     [
         Quit,
         CheckForUpdates,

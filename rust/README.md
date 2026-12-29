@@ -1,6 +1,6 @@
 # PRimeRust
 
-[PRime](https://github.com/ahadbukhari/PRime), a macOS app for GitHub pull requests, issues, workflow runs and projects, rewritten in Rust with [GPUI](https://crates.io/crates/gpui-kit). The Swift app is the original; this one installs beside it.
+A native macOS client for GitHub pull requests, issues, workflows and projects, written in Rust with [GPUI](https://crates.io/crates/gpui-kit).
 
 ## Install
 
@@ -34,12 +34,6 @@ This writes `target/PRimeRust.app`, universal and signed to run locally. `./pack
 cargo fmt && cargo clippy --all-targets && cargo test
 ```
 
-## Beside the Swift app
-
-- Its bundle id is `io.github.ahadbukhari.PRimeRust`, with its own data folders. You sign in once.
-- On the first run it reads the Swift app's preferences and pending review comments, and never changes them.
-- The updater looks at this repository's releases. It offers one with a later version that has a disk image attached.
-
 ## Daily work
 
 - **Overview** groups loaded open PRs by failing checks, merge conflicts or requested changes, and reviews inactive for at least three days. Each group shows up to eight items.
@@ -57,7 +51,7 @@ Open **Tools** in a pull request header.
 
 - **Changes since my last review** compares the last submitted review commit to the loaded head. A rewritten history requires a full review. The comparison shows up to 300 files and 2,000 diff lines.
 - **Summarize** and **Review** require Ollama running on this Mac with an installed local model. Each request sends up to 24,000 characters of loaded PR context to the loopback service on port 11434. Check the result before sharing. The app never posts it automatically.
-- **Check out locally** fetches the PR into a fresh folder under `~/PRime Checkouts` using the system Git credential helper. Pick Terminal, Visual Studio Code or Cursor. Private repositories need Git access separately from the app token.
+- **Check out locally** fetches the PR into a fresh folder under `~/PRimeRust Checkouts` using the system Git credential helper. Pick Terminal, Visual Studio Code or Cursor. Private repositories need Git access separately from the app token.
 - **Resolve conflicts locally** merges the base into that isolated branch without committing. Edit text files up to 512 KiB and save to stage each resolution. For deleted, linked, binary or larger files, open Terminal. Review, commit and push manually. Checkout folders remain on disk.
 
 ## GitHub Enterprise Server
@@ -72,4 +66,4 @@ Enter the server hostname and its personal access token on the sign-in page. Use
 | `src/app` | State, loading, session |
 | `src/ui` | The window, its pages and the menu bar panel |
 | `src/model.rs`, `src/diff.rs`, `src/syntax.rs` | Data, diffs, colouring |
-| `gen_queries.py` | Copies the GraphQL queries out of a PRime checkout into `src/queries.rs` |
+| `src/queries.rs` | GitHub GraphQL operations |

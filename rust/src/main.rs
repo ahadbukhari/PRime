@@ -1,9 +1,6 @@
-//! PRime: GitHub pull requests, reviews, Actions and releases in one window.
+//! PRimeRust for macOS.
 
-/// Its own, so that it sits beside the Swift app.
 pub const BUNDLE_ID: &str = "io.github.ahadbukhari.PRimeRust";
-/// The Swift app's, whose settings are taken over on the first run.
-pub const SWIFT_BUNDLE_ID: &str = "io.github.ahadbukhari.PRime";
 
 mod app;
 mod demo;

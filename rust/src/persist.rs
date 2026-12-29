@@ -104,12 +104,7 @@ impl Default for Settings {
 }
 
 pub fn settings() -> Settings {
-    let path = support().join("settings.json");
-    if path.exists() {
-        read(path).unwrap_or_default()
-    } else {
-        earlier::settings()
-    }
+    read(support().join("settings.json")).unwrap_or_default()
 }
 
 pub fn save_settings(settings: &Settings) {
@@ -117,15 +112,7 @@ pub fn save_settings(settings: &Settings) {
 }
 
 pub fn drafts() -> HashMap<String, ReviewDraft> {
-    let path = support().join("review-drafts.json");
-    if path.exists() {
-        return read(path).unwrap_or_default();
-    }
-    let drafts = earlier::drafts();
-    if !drafts.is_empty() {
-        save_drafts(&drafts);
-    }
-    drafts
+    read(support().join("review-drafts.json")).unwrap_or_default()
 }
 
 pub fn save_drafts(drafts: &HashMap<String, ReviewDraft>) {
@@ -133,11 +120,10 @@ pub fn save_drafts(drafts: &HashMap<String, ReviewDraft>) {
 }
 
 pub fn forget_drafts() {
-    // An empty file, so that what the Swift app kept isn't read in again.
     save_drafts(&HashMap::new());
 }
 
-/// The remembered sign-in, in the form the Swift app uses.
+/// The remembered sign-in.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Session {
@@ -203,138 +189,6 @@ pub fn forget_connection() {
     let _ = std::fs::remove_file(session_file());
 }
 
-/// What the Swift app keeps in its preferences. It is only read.
-mod earlier {
-    use super::{Appearance, Settings};
-    use crate::model::*;
-    use objc2::rc::Retained;
-    use objc2::AnyThread;
-    use objc2_foundation::{NSString, NSUserDefaults};
-    use serde::Deserialize;
-    use std::collections::HashMap;
-
-    fn swift() -> Retained<NSUserDefaults> {
-        let name = NSString::from_str(crate::SWIFT_BUNDLE_ID);
-        NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&name))
-            .unwrap_or_else(NSUserDefaults::standardUserDefaults)
-    }
-
-    fn text(key: &str) -> Option<String> {
-        swift()
-            .stringForKey(&NSString::from_str(key))
-            .map(|s| s.to_string())
-    }
-
-    fn flag(key: &str, otherwise: bool) -> bool {
-        let defaults = swift();
-        let key = NSString::from_str(key);
-        if defaults.objectForKey(&key).is_none() {
-            return otherwise;
-        }
-        defaults.boolForKey(&key)
-    }
-
-    pub fn settings() -> Settings {
-        let plain = Settings::default();
-        let seconds = swift().integerForKey(&NSString::from_str("refreshInterval"));
-        Settings {
-            refresh_seconds: if seconds > 0 {
-                seconds as u64
-            } else {
-                plain.refresh_seconds
-            },
-            notifications: flag("notificationsEnabled", true),
-            automatic_updates: flag("automaticUpdateChecks", true),
-            appearance: match text("appearance").as_deref() {
-                Some("Light") => Appearance::Light,
-                Some("Dark") => Appearance::Dark,
-                _ => Appearance::System,
-            },
-            split_diff: text("diffStyle").as_deref() == Some("Side by Side"),
-            hide_whitespace: flag("diffIgnoresWhitespace", false),
-            group_by_repo: flag("groupByRepo", true),
-            pinned: text("pinnedRepositories")
-                .map(|t| t.lines().map(str::to_string).collect())
-                .unwrap_or_default(),
-            conversation_filter: match text("conversationFilter").as_deref() {
-                Some("Comments") => 1,
-                Some("Activity") => 2,
-                _ => 0,
-            },
-            merge_method: match text("mergeMethod").as_deref() {
-                Some("squash") => MergeMethod::Squash,
-                Some("rebase") => MergeMethod::Rebase,
-                _ => MergeMethod::Merge,
-            },
-            unread_only: flag("notificationsUnreadOnly", true),
-            ..plain
-        }
-    }
-
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Range {
-        path: String,
-        side: String,
-        line: i64,
-        start_side: Option<String>,
-        start_line: Option<i64>,
-    }
-
-    #[derive(Deserialize)]
-    struct Comment {
-        range: Range,
-        body: String,
-    }
-
-    #[derive(Deserialize)]
-    struct Draft {
-        commit: Option<String>,
-        comments: Vec<Comment>,
-    }
-
-    fn side(name: &str) -> Side {
-        if name == "LEFT" {
-            Side::Left
-        } else {
-            Side::Right
-        }
-    }
-
-    pub fn read_drafts(data: &[u8]) -> HashMap<String, ReviewDraft> {
-        let Ok(kept) = serde_json::from_slice::<HashMap<String, Draft>>(data) else {
-            return HashMap::new();
-        };
-        kept.into_iter()
-            .map(|(id, draft)| {
-                let comments = draft
-                    .comments
-                    .into_iter()
-                    .map(|c| DraftComment {
-                        range: LineRange {
-                            path: c.range.path,
-                            side: side(&c.range.side),
-                            line: c.range.line,
-                            start_side: c.range.start_side.as_deref().map(side),
-                            start_line: c.range.start_line,
-                        },
-                        body: c.body,
-                    })
-                    .collect();
-                let commit = draft.commit;
-                (id, ReviewDraft { commit, comments })
-            })
-            .collect()
-    }
-
-    pub fn drafts() -> HashMap<String, ReviewDraft> {
-        swift()
-            .dataForKey(&NSString::from_str("reviewDrafts"))
-            .map(|d| read_drafts(&d.to_vec()))
-            .unwrap_or_default()
-    }
-}
-
 /// Names whose data a cache file holds, without holding the token.
 pub fn owner(cache_key: &str) -> String {
     Sha256::digest(cache_key.as_bytes())
@@ -391,12 +245,11 @@ pub fn clear_caches() {
 
 #[cfg(test)]
 mod tests {
-    use super::{earlier, Session};
+    use super::Session;
     use crate::github::Credential;
-    use crate::model::Side;
 
     #[test]
-    fn reads_what_the_swift_app_kept() {
+    fn reads_existing_sessions_without_a_host() {
         let session: Session = serde_json::from_str(
             r#"{"accessToken":"a","refreshToken":"r","expires":800000000.5,"session":"s"}"#,
         )
@@ -405,11 +258,7 @@ mod tests {
         assert_eq!(credential.expires.unwrap().timestamp(), 1_778_307_200);
         assert_eq!(Session::from(&credential).expires, Some(800_000_000.0));
 
-        let drafts = earlier::read_drafts(
-            br#"{"PR_1":{"commit":"abc","comments":[{"id":"x","body":"b",
-                "range":{"path":"a.rs","side":"LEFT","line":3}}]}}"#,
-        );
-        assert_eq!(drafts["PR_1"].comments[0].range.side, Side::Left);
+        assert!(credential.host.is_empty());
     }
 }
 

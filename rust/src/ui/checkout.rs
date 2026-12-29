@@ -106,7 +106,7 @@ fn create(item: &WorkItem, merge: bool, app: &str, host: &str) -> Result<Report,
         .base_branch
         .as_deref()
         .ok_or_else(|| api_error("Missing base branch."))?;
-    let parent = crate::persist::home().join("PRime Checkouts");
+    let parent = crate::persist::home().join("PRimeRust Checkouts");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -205,7 +205,7 @@ impl Main {
         } else {
             ""
         };
-        let description=format!("Fetch {} into a new folder under ~/PRime Checkouts using your Git credentials. {operation}Only open code you trust.",item.reference());
+        let description=format!("Fetch {} into a new folder under ~/PRimeRust Checkouts using your Git credentials. {operation}Only open code you trust.",item.reference());
         let choices = apps.into_iter().map(|a| (a.into(), a.into())).collect();
         self.ask(
             title,
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn resolve_local_merge() {
         let dir = std::env::temp_dir().join(format!(
-            "prime-test-{}-{}",
+            "primerust-test-{}-{}",
             std::process::id(),
             chrono::Utc::now().timestamp_micros()
         ));
@@ -325,7 +325,7 @@ mod tests {
         let root = dir.canonicalize().unwrap();
         let run = |args: &[&str]| git(&root, args).unwrap();
         run(&["init", "-b", "base"]);
-        run(&["config", "user.name", "PRime test"]);
+        run(&["config", "user.name", "PRimeRust test"]);
         run(&["config", "user.email", "test@localhost"]);
         run(&["config", "commit.gpgsign", "false"]);
         let file = "a file.txt";

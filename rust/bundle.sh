@@ -17,7 +17,7 @@ app="target/PRimeRust.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${parts[@]}" -output "$app/Contents/MacOS/PRimeRust"
-cp assets/PRime.icns "$app/Contents/Resources/"
+cp assets/PRimeRust.icns "$app/Contents/Resources/"
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,7 +26,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>PRimeRust</string>
   <key>CFBundleIdentifier</key><string>io.github.ahadbukhari.PRimeRust</string>
   <key>CFBundleName</key><string>PRimeRust</string>
-  <key>CFBundleIconFile</key><string>PRime.icns</string>
+  <key>CFBundleIconFile</key><string>PRimeRust.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$build</string>

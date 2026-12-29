@@ -752,7 +752,7 @@ let batch=batch.clone();this.confirm(label,format!("Apply to all {} loaded match
             )
             .into_any_element(),
         );
-        // As in the Swift app, a list opens on its first row. Not the inbox, which that would mark read.
+        // A list opens on its first row. Not the inbox, which that would mark read.
         if !matches!(selection, Selection::Inbox)
             && self.location.selected.is_none()
             && self.location.top().is_none()

@@ -471,7 +471,7 @@ impl Main {
                     "source",
                     Btn::new("Open on GitHub").icon("open"),
                     cx,
-                    |_, _, cx| cx.open_url("https://github.com/ahadbukhari/PRime"),
+                    |_, _, cx| cx.open_url("https://github.com/ahadbukhari/PRimeRust"),
                 );
                 vec![Section {
                     name: "PRimeRust",
@@ -480,7 +480,7 @@ impl Main {
                         row(format!("Version {}", update::VERSION), "", div()),
                         row(
                             "Source code",
-                            "github.com/ahadbukhari/PRime",
+                            "github.com/ahadbukhari/PRimeRust",
                             div().child(source),
                         ),
                     ],

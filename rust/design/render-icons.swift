@@ -167,7 +167,7 @@ for points in [16, 32, 128, 256, 512] {
 }
 let tool = Process()
 tool.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-tool.arguments = ["-c", "icns", folder.path, "-o", "assets/PRime.icns"]
+tool.arguments = ["-c", "icns", folder.path, "-o", "assets/PRimeRust.icns"]
 try tool.run()
 tool.waitUntilExit()
 precondition(tool.terminationStatus == 0)
