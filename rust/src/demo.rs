@@ -323,7 +323,7 @@ const PATCH: &str = r#"@@ -1,9 +1,16 @@
 
  fn send(path: &str) -> Result<(), Error> {"#;
 
-fn detail(item: &WorkItem) -> ItemDetail {
+pub fn detail(item: &WorkItem) -> ItemDetail {
     let comment = |id: &str, author: &str, body: &str, age| Comment {
         id: format!("{}-{id}", item.id),
         author: author.into(),
@@ -369,7 +369,7 @@ fn detail(item: &WorkItem) -> ItemDetail {
             comments: vec![comment(
                 "t1",
                 "hubot",
-                "Should the wait have an upper limit?",
+                "Should the wait have an upper limit?\n\n```suggestion\n        wait = (wait * 2).min(Duration::from_secs(5));\n```",
                 3,
             )],
             ..ReviewThread::default()
@@ -472,8 +472,52 @@ fn detail(item: &WorkItem) -> ItemDetail {
             can_enable_auto_merge: is_pr,
             ..Management::default()
         },
+        extras: Extras {
+            can_write: true,
+            branch: (item.state != ItemState::Open && is_pr)
+                .then(|| ("demo".into(), "retry-uploads".into())),
+        },
         ..ItemDetail::default()
     }
+}
+
+pub fn issue_form() -> IssueForm {
+    IssueForm {
+        labels: vec![
+            ("bug".into(), "d73a4a".into()),
+            ("docs".into(), "0075ca".into()),
+        ],
+        assignees: vec!["octocat".into(), "hubot".into()],
+        milestones: vec![(1, "3.0".into())],
+        templates: vec![IssueTemplate {
+            name: "Bug report".into(),
+            title: "Bug: ".into(),
+            body: "### What happened\n\n### What you expected".into(),
+            labels: vec!["bug".into()],
+            assignees: Vec::new(),
+        }],
+    }
+}
+
+fn history_of() -> Vec<Commit> {
+    [
+        (
+            "4f2a9c1d8e7b",
+            "Retry uploads with exponential backoff",
+            "mona",
+            8,
+        ),
+        ("9b3d5e20aa14", "Describe the retry settings", "hubot", 30),
+        ("1c7f0a9b2d33", "Release 2.3.0", "octocat", 80),
+    ]
+    .into_iter()
+    .map(|(sha, headline, author, age)| Commit {
+        sha: sha.into(),
+        headline: headline.into(),
+        author: author.into(),
+        date: hours(age),
+    })
+    .collect()
 }
 
 fn listing(path: &str) -> Listing {
@@ -533,6 +577,7 @@ fn releases(repo: &str) -> Vec<Release> {
             login: "octocat".into(),
         }),
         assets: vec![Asset {
+            id: 1,
             name: "rocket-macos.dmg".into(),
             size: 8_400_000,
             download_count: 1204,
@@ -671,6 +716,41 @@ pub fn load(main: &mut Main) {
         store
             .details
             .insert(item.id.clone(), Load::ready(detail(item)));
+    }
+    // Every commit of the sample history shows the same change.
+    let repositories: Vec<Repo> = store.repos.clone();
+    for repo in &repositories {
+        let name = &repo.full_name;
+        let branch = repo.default_branch.clone().unwrap_or_else(|| "HEAD".into());
+        store
+            .commits
+            .insert(format!("repo:{name}:{branch}"), Load::ready(history_of()));
+        for commit in history_of() {
+            for sha in [commit.sha.clone(), commit.sha.chars().take(7).collect()] {
+                let detail = CommitDetail {
+                    commit: commit.clone(),
+                    message: format!("{}\n\nWaits longer after each failure.", commit.headline),
+                    additions: 11,
+                    deletions: 3,
+                    files: vec![ChangedFile {
+                        filename: "src/upload.rs".into(),
+                        status: "modified".into(),
+                        additions: 11,
+                        deletions: 3,
+                        patch: Some(PATCH.into()),
+                        previous_filename: None,
+                    }],
+                };
+                store
+                    .commit
+                    .insert(format!("{name}:{sha}"), Load::ready(detail));
+            }
+        }
+    }
+    for item in all.iter().filter(|i| i.kind == ItemKind::PullRequest) {
+        store
+            .commits
+            .insert(format!("pr:{}", item.id), Load::ready(history_of()));
     }
     let cards: Vec<WorkItem> = all.iter().take(6).cloned().collect();
     store
@@ -849,3 +929,127 @@ pub const WORKFLOW: &str = "on:
         type: boolean
         default: false
 ";
+
+/// Sample answers for the pages that read GitHub's JSON as it comes, by the key they are kept under.
+pub fn data(key: &str) -> serde_json::Value {
+    use serde_json::json;
+    let now = chrono::Utc::now();
+    let ago = |hours: i64| (now - chrono::Duration::hours(hours)).to_rfc3339();
+    let who = |login: &str| json!({ "login": login });
+    let repo = json!({ "nameWithOwner": "acme/rocket" });
+    let linked = |id: &str, number: i64, title: &str, state: &str| json!({ "id": id, "number": number, "title": title, "state": state, "repository": repo });
+    let kind = key.split(':').next().unwrap_or_default();
+    match kind {
+        "issue" => json!({
+            "node": {
+                "issueType": { "id": "T1", "name": "Bug" },
+                "parent": linked("P", 90, "Reliability for the 3.0 launch", "OPEN"),
+                "subIssues": { "nodes": [
+                    linked("S1", 144, "Reproduce on a slow network", "CLOSED"),
+                    linked("S2", 145, "Add a retry with backoff", "OPEN"),
+                ] },
+                "blockedBy": { "nodes": [linked("B1", 131, "Upgrade the upload library", "OPEN")] },
+                "blocking": { "nodes": [] },
+                "issueFieldValues": { "nodes": [
+                    { "value": "High", "field": { "id": "F1" } },
+                ] },
+            },
+            "repository": {
+                "issueTypes": { "nodes": [
+                    { "id": "T1", "name": "Bug", "isEnabled": true },
+                    { "id": "T2", "name": "Feature", "isEnabled": true },
+                ] },
+                "issueFields": { "nodes": [
+                    { "__typename": "IssueFieldSingleSelect", "id": "F1", "name": "Priority",
+                      "options": [{ "id": "O1", "name": "High" }, { "id": "O2", "name": "Low" }] },
+                    { "__typename": "IssueFieldDate", "id": "F2", "name": "Target date" },
+                ] },
+            },
+        }),
+        "milestones" => json!([{ "number": 3, "title": "3.0" }, { "number": 4, "title": "3.1" }]),
+        "projfields" => json!({ "node": { "fields": { "nodes": [
+            { "id": "f1", "name": "Priority", "dataType": "SINGLE_SELECT",
+              "options": [{ "id": "p1", "name": "P0" }, { "id": "p2", "name": "P1" }] },
+            { "id": "f2", "name": "Estimate", "dataType": "NUMBER" },
+            { "id": "f3", "name": "Due", "dataType": "DATE" },
+        ] } } }),
+        "merge" => json!({ "node": {
+            "isInMergeQueue": false, "isMergeQueueEnabled": false, "mergeQueueEntry": null,
+            "stack": { "number": 2, "size": 2, "entries": { "nodes": [
+                { "position": 1, "pullRequest": { "id": "x", "number": 140, "title": "Split the uploader", "state": "OPEN" } },
+                { "position": 2, "pullRequest": { "id": "y", "number": 142, "title": "Retry failed uploads", "state": "OPEN" } },
+            ] } },
+        } }),
+        "branches" => json!([
+            { "name": "main", "commit": { "sha": "4f2a9c1d0b" }, "protected": true },
+            { "name": "feature/retry-backoff", "commit": { "sha": "9b7e2d4a11" }, "protected": false },
+        ]),
+        "tags" => json!([{ "name": "v2.2.0", "commit": { "sha": "1c0ffee5aa" } }]),
+        "compare" => json!({
+            "ahead_by": 1, "behind_by": 0,
+            "commits": [{ "sha": "9b7e2d4a11", "commit": { "message": "Retry failed uploads", "author": { "name": "Lena", "date": ago(20) } } }],
+            "files": [{ "filename": "src/upload.rs", "status": "modified", "additions": 2, "deletions": 1,
+                "patch": "@@ -1,3 +1,4 @@\n fn upload() {\n-    send();\n+    retry(3, send);\n+    log();\n }" }],
+        }),
+        "repo" => json!({
+            "description": "Upload anything, anywhere", "homepage": "", "default_branch": "main",
+            "private": false, "archived": false, "permissions": { "admin": true },
+            "has_issues": true, "has_projects": true, "has_wiki": false, "has_discussions": true,
+            "allow_merge_commit": true, "allow_squash_merge": true, "allow_rebase_merge": false,
+            "allow_auto_merge": true, "delete_branch_on_merge": false,
+        }),
+        "me" => json!({ "repository": {
+            "viewerHasStarred": true, "viewerSubscription": "UNSUBSCRIBED", "viewerPermission": "ADMIN",
+        } }),
+        "blame" => json!({ "repository": { "object": { "blame": { "ranges": [
+            { "startingLine": 1, "endingLine": 3, "commit": { "oid": "4f2a9c1", "messageHeadline": "Set up the project",
+              "committedDate": ago(900), "author": { "name": "Sam", "user": { "login": "samir" } } } },
+            { "startingLine": 4, "endingLine": 400, "commit": { "oid": "9b7e2d4", "messageHeadline": "Retry failed uploads",
+              "committedDate": ago(20), "author": { "name": "Lena", "user": { "login": "lena" } } } },
+        ] } } } }),
+        "search" => json!({ "items": [
+            { "path": "src/upload.rs", "text_matches": [{ "fragment": "fn upload(file: &File) -> Result<()> {\n    retry(3, || send(file))\n}" }] },
+            { "path": "README.md", "text_matches": [{ "fragment": "Uploads are retried three times." }] },
+        ] }),
+        "disc" => json!({ "repository": {
+            "id": "R", "hasDiscussionsEnabled": true,
+            "discussionCategories": { "nodes": [{ "id": "c1", "name": "Q&A" }, { "id": "c2", "name": "Ideas" }] },
+            "discussions": { "nodes": [
+                { "id": "D1", "title": "How do I sign the macOS build?", "number": 12, "updatedAt": ago(3),
+                  "isAnswered": true, "upvoteCount": 4, "author": who("mika"), "category": { "name": "Q&A" },
+                  "comments": { "totalCount": 2 } },
+                { "id": "D2", "title": "Dark mode for the dashboard", "number": 9, "updatedAt": ago(50),
+                  "isAnswered": false, "upvoteCount": 11, "author": who("lena"), "category": { "name": "Ideas" },
+                  "comments": { "totalCount": 5 } },
+            ] },
+        } }),
+        "discussion" => json!({ "node": {
+            "id": "D1", "title": "How do I sign the macOS build?", "url": "https://github.com/acme/rocket/discussions/12",
+            "body": "The build works but macOS says it is from an **unidentified developer**.", "createdAt": ago(30),
+            "upvoteCount": 4, "viewerHasUpvoted": false, "viewerCanUpvote": true, "author": who("mika"),
+            "comments": { "totalCount": 1, "nodes": [
+                { "id": "DC1", "body": "Run `codesign` with your Developer ID, then notarize it.", "createdAt": ago(20),
+                  "isAnswer": true, "viewerCanMarkAsAnswer": false, "viewerCanUnmarkAsAnswer": true, "author": who("samir"),
+                  "replies": { "nodes": [{ "id": "R1", "body": "That worked, thank you.", "createdAt": ago(3), "author": who("mika") }] } },
+            ] },
+        } }),
+        "sec" if key.starts_with("sec:dependabot") => json!([
+            { "number": 7, "html_url": "https://github.com", "dependency": { "package": { "name": "openssl" }, "manifest_path": "Cargo.lock" },
+              "security_advisory": { "summary": "Use-after-free in certificate parsing", "severity": "high" } },
+        ]),
+        "sec" if key.starts_with("sec:code") => json!([
+            { "number": 2, "html_url": "https://github.com", "rule": { "description": "Uncontrolled data used in a path", "severity": "warning" },
+              "most_recent_instance": { "location": { "path": "src/files.rs", "start_line": 42 } } },
+        ]),
+        "sec" => json!([]),
+        "pending" => json!([
+            { "environment": { "id": 1, "name": "production" }, "current_user_can_approve": true },
+        ]),
+        "secrets" => json!({ "secrets": [{ "name": "SIGNING_KEY", "updated_at": ago(400) }] }),
+        "variables" => json!({ "variables": [{ "name": "DEPLOY_REGION", "value": "eu-west-1" }] }),
+        "caches" => json!({ "actions_caches": [
+            { "id": 5, "key": "cargo-macos-4f2a", "ref": "refs/heads/main", "size_in_bytes": 412000000, "last_accessed_at": ago(5) },
+        ] }),
+        _ => json!(null),
+    }
+}

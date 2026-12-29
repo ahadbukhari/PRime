@@ -18,6 +18,8 @@ impl Main {
         let page = match self.location.top().cloned() {
             Some(Route::Item(item)) => self.item_page(&item, window, cx),
             Some(Route::Run(run)) => self.run_page(&run, cx),
+            Some(Route::Commit(repo, sha)) => self.commit_page(&repo, &sha, cx),
+            Some(Route::Discussion(repo, id)) => self.discussion_page(&repo, &id, cx),
             Some(Route::Repo(name)) => self.repo_page(&name, window, cx),
             Some(Route::Code(location)) => {
                 let body = self.code_view(&location, cx);
@@ -64,8 +66,11 @@ impl Main {
     /// It sits above the tabs, in reach without scrolling. The header says when one is over.
     pub(super) fn merge_box(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Option<Div> {
         let item = detail.item.clone();
-        if item.kind != ItemKind::PullRequest || item.state != ItemState::Open {
+        if item.kind != ItemKind::PullRequest {
             return None;
+        }
+        if item.state != ItemState::Open {
+            return self.finished_box(detail, cx);
         }
         let management = detail.management.clone();
         let mut card = panel()
@@ -74,6 +79,8 @@ impl Main {
             .items_center()
             .px(px(12.))
             .py(px(8.));
+        let state = self.merging(&item, cx);
+        let queued = state["isMergeQueueEnabled"] == true;
         let blocked = match item.mergeable.as_str() {
             "CONFLICTING" => Some("This branch has conflicts that must be resolved."),
             _ if item.is_draft => Some("This pull request is still a draft."),
@@ -94,7 +101,7 @@ impl Main {
             ));
         }
         let mut actions = div().flex().flex_wrap().gap(px(8.));
-        if !item.merge_methods.is_empty() {
+        if !item.merge_methods.is_empty() && !queued {
             let subject = item.clone();
             actions = actions.child(
                 self.button(
@@ -168,7 +175,111 @@ impl Main {
                 move |this, window, cx| this.open_merge(subject.clone(), true, window, cx),
             ));
         }
-        Some(card.child(actions))
+        let rows = self.merging_rows(&item, &state, detail.extras.can_write, cx);
+        Some(
+            card.child(actions).children(
+                rows.into_iter()
+                    .map(|row| div().w_full().child(row).into_any_element()),
+            ),
+        )
+    }
+
+    /// What is left once a pull request is over: its branch, and undoing a merge.
+    fn finished_box(&mut self, detail: &ItemDetail, cx: &mut Context<Self>) -> Option<Div> {
+        let item = detail.item.clone();
+        let branch = detail.extras.branch.clone();
+        let revertible = item.state == ItemState::Merged && detail.extras.can_write;
+        if branch.is_none() && !revertible {
+            return None;
+        }
+        let standing = if item.state == ItemState::Merged {
+            "This pull request was merged."
+        } else {
+            "This pull request was closed without merging."
+        };
+        let mut row = panel()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .px(px(12.))
+            .py(px(8.))
+            .child(muted(standing).flex_1().min_w(px(180.)));
+        if let Some((ref_id, name)) = branch {
+            let id = item.id.clone();
+            let merged = item.state == ItemState::Merged;
+            row = row.child(self.button(
+                "delete-branch",
+                Btn::new("Delete branch").icon("trash").busy(self.writing),
+                cx,
+                move |this, _, _| {
+                    let (ref_id, id) = (ref_id.clone(), id.clone());
+                    let unmerged = if merged {
+                        ""
+                    } else {
+                        " It was not merged, so its commits may be lost."
+                    };
+                    this.confirm(
+                        "Delete branch",
+                        format!("Delete the branch {name}?{unmerged}"),
+                        "Delete",
+                        move |this: &mut Self, cx: &mut Context<Self>| {
+                            let (ref_id, id) = (ref_id.clone(), id.clone());
+                            this.write(
+                                cx,
+                                "Branch deleted.",
+                                move |c| c.delete_branch(&ref_id),
+                                move |this, cx| this.load_detail(&id, true, cx),
+                            );
+                        },
+                    );
+                },
+            ));
+        }
+        if revertible {
+            let subject = item.clone();
+            row = row.child(self.button(
+                "revert",
+                Btn::new("Revert").busy(self.writing),
+                cx,
+                move |this, _, _| {
+                    let item = subject.clone();
+                    this.confirm(
+                        "Revert",
+                        format!("Open a pull request that reverts {}?", item.reference()),
+                        "Open pull request",
+                        move |this: &mut Self, cx: &mut Context<Self>| {
+                            this.revert(item.clone(), cx)
+                        },
+                    );
+                },
+            ));
+        }
+        Some(row)
+    }
+
+    fn revert(&mut self, item: WorkItem, cx: &mut Context<Self>) {
+        if self.demo {
+            return self.toast("Changes are turned off in demo mode.", cx);
+        }
+        if self.writing {
+            return;
+        }
+        self.writing = true;
+        self.fetch(
+            cx,
+            move |c| c.revert(&item),
+            |this, result, cx| {
+                this.writing = false;
+                match result {
+                    Ok(created) => {
+                        this.toast("Revert pull request opened.", cx);
+                        this.open(Route::Item(Box::new(created)), cx);
+                        this.refresh(false, cx);
+                    }
+                    Err(message) => this.banner = Some(message),
+                }
+            },
+        );
     }
 
     fn item_page(
@@ -338,20 +449,34 @@ impl Main {
         };
         let tabs = is_pr.then(|| {
             let files = format!("Files changed ({})", detail.total_files);
+            let commits = match detail.item.commit_count {
+                Some(count) => format!("Commits ({count})"),
+                None => "Commits".into(),
+            };
             self.segments(
                 "detail-tab",
                 &[
                     (Tab::Conversation, "Conversation"),
+                    (Tab::Commits, commits.as_str()),
                     (Tab::Files, files.as_str()),
                 ],
                 tab,
                 cx,
-                |this, tab, _, _| this.diff.tab = tab,
+                {
+                    let item = detail.item.clone();
+                    move |this: &mut Self, tab, _: &mut Window, cx: &mut Context<Self>| {
+                        this.diff.tab = tab;
+                        if tab == Tab::Commits {
+                            this.load_pull_commits(&item, false, cx);
+                        }
+                    }
+                },
             )
         });
         let body = match tab {
             Tab::Conversation => self.conversation_tab(&detail, window, cx),
             Tab::Files => self.files_tab(&detail, window, cx),
+            Tab::Commits => self.pull_commits_tab(&detail, cx),
         };
         div()
             .flex()
@@ -575,9 +700,6 @@ impl Main {
             card = card.child(
                 line("Participants").child(div().flex().flex_wrap().gap(px(5.)).children(faces)),
             );
-        }
-        if let Some(milestone) = &detail.milestone {
-            card = card.child(line("Milestone").child(chip(milestone.clone(), None)));
         }
         card
     }

@@ -1,5 +1,6 @@
 //! The app's one view: its state, and what it does.
 
+mod data;
 mod load;
 mod session;
 pub mod state;
@@ -70,6 +71,14 @@ pub struct Main {
     pub last_area: Vec<(Area, Selection)>,
     /// The start page has given way to a repository, or didn't need to.
     pub landed: bool,
+    pub code_search: Option<(String, String)>,
+    pub blame: bool,
+    pub planning_open: bool,
+    pub refs_section: u8,
+    /// Repository, base and head of the comparison on show.
+    pub compared: Option<(String, String, String)>,
+    pub actions_section: u8,
+    pub security_section: u8,
 
     pub refreshing: bool,
     pub refreshed_at: Option<Date>,
@@ -144,6 +153,13 @@ impl Main {
             forward: Vec::new(),
             last_area: Vec::new(),
             landed: false,
+            code_search: None,
+            blame: false,
+            planning_open: false,
+            refs_section: 0,
+            compared: None,
+            actions_section: 0,
+            security_section: 0,
             refreshing: false,
             refreshed_at: None,
             activity: ActivityWatch::default(),

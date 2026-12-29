@@ -18,13 +18,13 @@ const LINES_SHOWN: usize = 600;
 
 /// A file's patch, taken apart once.
 pub struct Prepared {
-    lines: Vec<Line>,
+    pub(super) lines: Vec<Line>,
     split: Vec<Row>,
-    colors: HashMap<usize, Vec<(Range<usize>, Token)>>,
-    emphasis: HashMap<usize, Vec<Range<usize>>>,
+    pub(super) colors: HashMap<usize, Vec<(Range<usize>, Token)>>,
+    pub(super) emphasis: HashMap<usize, Vec<Range<usize>>>,
 }
 
-fn prepare(patch: &str, path: &str, ignoring_space: bool) -> Prepared {
+pub(super) fn prepare(patch: &str, path: &str, ignoring_space: bool) -> Prepared {
     let mut lines = diff::parse(patch);
     if ignoring_space {
         lines = diff::ignoring_whitespace(lines);
@@ -82,6 +82,7 @@ enum DiffRow {
 pub enum Tab {
     #[default]
     Conversation,
+    Commits,
     Files,
 }
 
@@ -199,7 +200,7 @@ pub fn code_text(
     StyledText::new(code.to_string()).with_highlights(highlights)
 }
 
-fn number(n: Option<i64>) -> Div {
+pub(super) fn number(n: Option<i64>) -> Div {
     div()
         .flex_none()
         .w(px(44.))
@@ -209,7 +210,7 @@ fn number(n: Option<i64>) -> Div {
         .child(n.map(|n| n.to_string()).unwrap_or_default())
 }
 
-fn wash(kind: LineKind) -> Option<u32> {
+pub(super) fn wash(kind: LineKind) -> Option<u32> {
     let t = th();
     match kind {
         LineKind::Addition => Some(t.green << 8 | 0x1a),

@@ -2,6 +2,7 @@
 
 mod api;
 mod conversation;
+mod everyday;
 mod parse;
 pub mod signin;
 
@@ -93,6 +94,8 @@ pub(crate) struct Request {
     accept: &'static str,
     body: Option<Value>,
     extra: Option<(&'static str, String)>,
+    /// A file to send as it is, to the upload host.
+    upload: Option<Vec<u8>>,
 }
 
 impl Request {
@@ -103,11 +106,23 @@ impl Request {
             accept: "application/vnd.github+json",
             body: None,
             extra: None,
+            upload: None,
         }
     }
 
     pub(crate) fn body(mut self, body: Value) -> Self {
         self.body = Some(body);
+        self
+    }
+
+    pub(crate) fn accept(mut self, accept: &'static str) -> Self {
+        self.accept = accept;
+        self
+    }
+
+    /// Sends `file` to `uploads.github.com` in place of a JSON body.
+    pub(crate) fn upload(mut self, file: Vec<u8>) -> Self {
+        self.upload = Some(file);
         self
     }
 
@@ -200,27 +215,43 @@ impl Client {
     }
 
     fn perform(&self, request: &Request, token: &str) -> Result<ureq::http::Response<ureq::Body>> {
-        let url = format!("https://api.github.com{}", request.path);
+        let host = if request.upload.is_some() {
+            "uploads.github.com"
+        } else {
+            "api.github.com"
+        };
+        let url = format!("https://{host}{}", request.path);
+        let kind = if request.upload.is_some() {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
         let mut builder = ureq::http::Request::builder()
             .method(request.method)
             .uri(url)
             .header("Accept", request.accept)
-            .header("Content-Type", "application/json")
+            .header("Content-Type", kind)
             .header("Authorization", format!("Bearer {token}"));
         if let Some((name, value)) = &request.extra {
             builder = builder.header(*name, value);
         }
-        let body = request
-            .body
-            .as_ref()
-            .map(Value::to_string)
-            .unwrap_or_default();
+        let body = match (&request.upload, &request.body) {
+            (Some(file), _) => file.clone(),
+            (None, Some(body)) => body.to_string().into_bytes(),
+            (None, None) => Vec::new(),
+        };
         let built = builder.body(body).map_err(|e| api_error(e.to_string()))?;
         let built = self
             .agent
             .configure_request(built)
-            .allow_non_standard_methods(true)
-            .build();
+            .allow_non_standard_methods(true);
+        // A release file can take far longer to send than an answer takes to read.
+        let built = if request.upload.is_some() {
+            built.timeout_global(Some(Duration::from_secs(1800)))
+        } else {
+            built
+        }
+        .build();
         self.agent
             .run(built)
             .map_err(|e| Error::Network(e.to_string()))

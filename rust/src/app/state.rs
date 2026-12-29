@@ -77,28 +77,43 @@ impl RunFilter {
 pub enum RepoTab {
     #[default]
     Code,
+    Commits,
     PullRequests,
     Issues,
     Actions,
     Releases,
+    Discussions,
+    Security,
+    Branches,
+    Settings,
 }
 
 impl RepoTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::Code,
+        Self::Commits,
         Self::PullRequests,
         Self::Issues,
         Self::Actions,
         Self::Releases,
+        Self::Discussions,
+        Self::Security,
+        Self::Branches,
+        Self::Settings,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Code => "Code",
+            Self::Commits => "Commits",
             Self::PullRequests => "Pull Requests",
             Self::Issues => "Issues",
             Self::Actions => "Actions",
             Self::Releases => "Releases",
+            Self::Discussions => "Discussions",
+            Self::Security => "Security",
+            Self::Branches => "Branches",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -163,6 +178,10 @@ pub enum Route {
     Run(Box<Run>),
     Code(Box<CodeLocation>),
     Notification(Box<Notification>),
+    /// A repository and a commit of it.
+    Commit(String, String),
+    /// A repository and a discussion's id.
+    Discussion(String, String),
 }
 
 impl Route {
@@ -173,6 +192,8 @@ impl Route {
             Self::Run(r) => format!("run:{}", r.id),
             Self::Code(c) => format!("code:{}", c.key()),
             Self::Notification(n) => format!("note:{}", n.id),
+            Self::Commit(repo, sha) => format!("commit:{repo}:{sha}"),
+            Self::Discussion(_, id) => format!("discussion:{id}"),
         }
     }
 }
@@ -364,6 +385,14 @@ pub struct Store {
     pub runs_error: Option<String>,
     pub inbox: Inbox,
     pub details: HashMap<String, Load<ItemDetail>>,
+    /// Commit lists by `Main::commits_key`, and the pages asked for of each branch's.
+    pub commits: HashMap<String, Load<Vec<Commit>>>,
+    pub commit_pages: HashMap<String, usize>,
+    pub commit: HashMap<String, Load<CommitDetail>>,
+    pub issue_forms: HashMap<String, Load<IssueForm>>,
+    /// The newer pages' reads, and which of them a change has made out of date.
+    pub data: HashMap<String, Load<serde_json::Value>>,
+    pub stale: HashSet<String>,
     pub depth: HashMap<String, Depth>,
     pub repo: HashMap<String, RepoData>,
     pub listings: HashMap<String, Load<Listing>>,

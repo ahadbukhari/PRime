@@ -307,20 +307,38 @@ impl Client {
         if let Some(sha) = &item.head_sha {
             payload["sha"] = json!(sha);
         }
-        let path = format!("/repos/{}/pulls/{}/merge", item.repo, item.number);
-        self.send(Request::new("PUT", path).body(payload)).map(drop)
+        let path = format!("/repos/{}/pulls/{}", item.repo, item.number);
+        if self.get(path.clone())?["stack"].is_null() {
+            return self
+                .send(Request::new("PUT", format!("{path}/merge")).body(payload))
+                .map(drop);
+        }
+        // GitHub merges a stack in the background, so ask until it says how that went.
+        let path = format!("{path}/merge-async");
+        let mut answer = self.json(Request::new("PUT", path.clone()).body(payload))?;
+        let uuid = text(&answer["details"]["uuid"]);
+        for _ in 0..30 {
+            match answer["status"].as_str() {
+                Some("merged" | "enqueued") => return Ok(()),
+                Some("pending") => std::thread::sleep(std::time::Duration::from_secs(2)),
+                _ => {
+                    let why = answer["details"]["message"].as_str();
+                    return Err(api_error(
+                        why.unwrap_or("GitHub could not merge the stack."),
+                    ));
+                }
+            }
+            answer = self.get(format!("{path}/{uuid}"))?;
+        }
+        Err(api_error(
+            "GitHub is still merging the stack. Refresh in a moment.",
+        ))
     }
 
     pub fn set_state(&self, item: &WorkItem, open: bool) -> Result<()> {
         let path = format!("/repos/{}/issues/{}", item.repo, item.number);
         let state = if open { "open" } else { "closed" };
         self.send(Request::new("PATCH", path).body(json!({ "state": state })))
-            .map(drop)
-    }
-
-    pub fn create_issue(&self, repo: &str, title: &str, body: &str) -> Result<()> {
-        let path = format!("/repos/{repo}/issues");
-        self.send(Request::new("POST", path).body(json!({ "title": title, "body": body })))
             .map(drop)
     }
 

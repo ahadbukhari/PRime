@@ -538,6 +538,7 @@ pub struct ItemDetail {
     pub participants: Vec<String>,
     pub checks: Vec<Check>,
     pub milestone: Option<String>,
+    pub extras: Extras,
     pub management: Management,
     pub truncated: bool,
     pub total_files: i64,
@@ -851,6 +852,8 @@ pub struct User {
 #[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct Asset {
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
     pub size: i64,
     pub download_count: i64,
@@ -1249,4 +1252,205 @@ pub fn escape(text: &str, keep: &str) -> String {
         }
     }
     out
+}
+
+// Editing, history and new issues
+
+/// What the viewer may do beyond what the detail query says.
+#[derive(Clone, Default, Debug)]
+pub struct Extras {
+    pub can_write: bool,
+    /// The finished branch that can be deleted: its id and name.
+    pub branch: Option<(String, String)>,
+}
+
+/// GitHub changes each kind of comment in its own way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CommentKind {
+    Talk,
+    Review,
+    Line,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Commit {
+    pub sha: String,
+    pub headline: String,
+    pub author: String,
+    pub date: Option<Date>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct CommitDetail {
+    pub commit: Commit,
+    pub message: String,
+    pub additions: i64,
+    pub deletions: i64,
+    pub files: Vec<ChangedFile>,
+}
+
+pub const HISTORY_PAGE: usize = 50;
+
+#[derive(Clone, Default, Debug)]
+pub struct IssueForm {
+    /// Name and colour.
+    pub labels: Vec<(String, String)>,
+    pub assignees: Vec<String>,
+    /// Number and title.
+    pub milestones: Vec<(i64, String)>,
+    pub templates: Vec<IssueTemplate>,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct IssueTemplate {
+    pub name: String,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+}
+
+#[derive(Clone, Default, Debug, Serialize)]
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub assignees: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<i64>,
+}
+
+/// The replacement a comment proposes for the lines it is on. An empty one removes them.
+pub fn suggestion_in(body: &str) -> Option<String> {
+    let mut lines = body.lines();
+    let fence = loop {
+        let line = lines.next()?.trim_start();
+        let fence: String = line
+            .chars()
+            .take_while(|c| *c == '`' || *c == '~')
+            .collect();
+        if fence.len() >= 3 && line[fence.len()..].trim() == "suggestion" {
+            break fence;
+        }
+    };
+    let mut inside = String::new();
+    for line in lines {
+        if line.trim() == fence {
+            return Some(inside);
+        }
+        inside.push_str(line);
+        inside.push('\n');
+    }
+    None
+}
+
+/// `file` with lines `start` to `end`, counted from 1, replaced, keeping its line endings.
+pub fn replace_lines(file: &str, start: i64, end: i64, replacement: &str) -> Option<String> {
+    let lines: Vec<&str> = file.split_inclusive('\n').collect();
+    let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).ok()?);
+    if start == 0 || start > end || end > lines.len() {
+        return None;
+    }
+    let newline = if file.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut fresh: String = replacement.lines().flat_map(|l| [l, newline]).collect();
+    // A file that didn't end in a newline still doesn't.
+    if end == lines.len() && !file.ends_with('\n') {
+        fresh.truncate(fresh.len().saturating_sub(newline.len()));
+    }
+    Some([lines[..start - 1].concat(), fresh, lines[end..].concat()].concat())
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(LETTERS[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod everyday_tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_suggestion() {
+        let body = "Try this:\n```suggestion\nlet a = 1;\n```\nthanks";
+        assert_eq!(suggestion_in(body).as_deref(), Some("let a = 1;\n"));
+        assert_eq!(suggestion_in("````suggestion\n````").as_deref(), Some(""));
+        assert_eq!(suggestion_in("```rust\nlet a = 1;\n```"), None);
+        assert_eq!(suggestion_in("```suggestion\nunclosed"), None);
+    }
+
+    #[test]
+    fn replaces_lines() {
+        assert_eq!(
+            replace_lines("a\nb\nc\n", 2, 2, "B\n").unwrap(),
+            "a\nB\nc\n"
+        );
+        assert_eq!(
+            replace_lines("a\r\nb\r\n", 1, 1, "A\n").unwrap(),
+            "A\r\nb\r\n"
+        );
+        assert_eq!(replace_lines("a\nb", 2, 2, "B\n").unwrap(), "a\nB");
+        assert_eq!(replace_lines("a\nb\nc\n", 1, 2, "").unwrap(), "c\n");
+        assert_eq!(replace_lines("a\n", 2, 2, "x\n"), None);
+    }
+
+    #[test]
+    fn encodes_base64() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+}
+
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let (mut out, mut held, mut bits) = (Vec::new(), 0u32, 0);
+    for letter in text
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+    {
+        let value = match letter {
+            b'A'..=b'Z' => letter - b'A',
+            b'a'..=b'z' => letter - b'a' + 26,
+            b'0'..=b'9' => letter - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = (held << 6 | u32::from(value)) & 0xffffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod unbase64_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_what_was_encoded() {
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(unbase64(&base64(&all)).unwrap(), all);
+        assert_eq!(unbase64("Zg==").unwrap(), b"f");
+        assert_eq!(unbase64("!"), None);
+    }
 }

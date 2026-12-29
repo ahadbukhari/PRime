@@ -1,15 +1,23 @@
 //! The window: the bar along the top, the repository list, the page and what was picked from it.
 
+mod admin;
+mod commits;
+mod community;
 mod controls;
 mod conversation;
 mod detail;
 mod diffview;
+mod form;
 mod lists;
+mod manage;
 mod menubar;
+mod merging;
 mod nav;
 mod pages;
+mod planning;
 mod quick;
 mod repo;
+mod repotools;
 mod settings;
 mod setup;
 mod sheets;

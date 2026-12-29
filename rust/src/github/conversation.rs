@@ -380,6 +380,8 @@ impl Client {
             // The diff is worth showing even if the ticks can't be read.
             detail.viewed = self.viewed_states(&item, depth.file_pages).ok();
         }
+        // The page is worth showing even if this can't be read.
+        detail.extras = self.extras(&item).unwrap_or_default();
         detail.item = item;
         Ok(detail)
     }

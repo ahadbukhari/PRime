@@ -440,6 +440,7 @@ impl Main {
                     .child(div().flex_1().child(title("Repositories")))
                     .child(owner_pick)
                     .child(sort)
+                    .child(self.new_repo_button(cx))
                     .child(div().w(px(280.)).child(Input::new(&self.fields.search))),
             )
             .child(list)
@@ -697,6 +698,7 @@ impl Main {
             .min_h_0()
             .gap(px(8.))
             .children(error.map(|e| problem(&e)))
+            .child(self.project_adders(id, cx))
             .child(row)
             .into_any_element()
     }
@@ -733,6 +735,13 @@ impl Main {
             row
         });
         let pressed = card.id.clone();
+        let project = match &self.location.selection {
+            crate::app::state::Selection::Project(id) => Some(id.clone()),
+            _ => None,
+        };
+        let tools = project
+            .filter(|_| choosing)
+            .map(|project| self.card_tools(index, &project, &card.id, cx));
         let item = card.item;
         let dragged = DraggedCard {
             id: card.id,
@@ -791,6 +800,7 @@ impl Main {
                 ),
         )
         .children(choices)
+        .children(tools)
         .into_any_element()
     }
 

@@ -94,6 +94,7 @@ impl Main {
                     .child(div().flex_1().min_w_0().child(title(name)))
                     .when(repo.private, |d| d.child(chip("Private", None)))
                     .when(repo.archived, |d| d.child(chip("Archived", Some(t.amber))))
+                    .children(self.repo_buttons(name, cx))
                     .child(invite)
                     .child(open),
             )
@@ -112,7 +113,13 @@ impl Main {
                 .collect::<Vec<_>>()
                 .join(" · "),
             ))
-            .child(div().flex().child(tabs));
+            .child(
+                div()
+                    .id("repo-tabs-row")
+                    .flex()
+                    .overflow_x_scroll()
+                    .child(tabs),
+            );
         let body = match tab {
             RepoTab::Code => {
                 let mut location = CodeLocation::root(repo);
@@ -124,8 +131,13 @@ impl Main {
             RepoTab::PullRequests | RepoTab::Issues => {
                 self.repo_items(name, tab == RepoTab::Issues, window, cx)
             }
+            RepoTab::Commits => self.history_tab(name, cx),
             RepoTab::Actions => self.actions_tab(name, cx),
             RepoTab::Releases => self.releases_tab(name, cx),
+            RepoTab::Discussions => self.discussions_tab(name, cx),
+            RepoTab::Security => self.security_tab(name, cx),
+            RepoTab::Branches => self.branches_tab(name, cx),
+            RepoTab::Settings => self.settings_tab(name, cx),
         };
         card()
             .flex_1()
@@ -149,7 +161,7 @@ impl Main {
 
     // Code
 
-    fn branch_picker(&mut self, location: &CodeLocation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn branch_picker(&mut self, location: &CodeLocation, cx: &mut Context<Self>) -> Div {
         let name = location.repo.full_name.clone();
         let branches: Vec<String> = self
             .store
@@ -179,6 +191,7 @@ impl Main {
                             **top = to.clone();
                         }
                         this.load_code(&to, false, cx);
+                        this.load_repo_tab(&repo, false, cx);
                         this.save_workspace();
                     })
                 })
@@ -260,8 +273,11 @@ impl Main {
             .gap(px(10.))
             .child(picker)
             .child(crumbs)
+            .children(self.code_tools(location, cx))
             .child(web);
-        let body = if location.directory {
+        let body = if let Some(query) = self.searching(location).filter(|_| location.directory) {
+            self.search_results(location, &query, cx)
+        } else if location.directory {
             self.folder_view(location, cx)
         } else {
             self.file_view(location, cx)
@@ -429,7 +445,7 @@ impl Main {
                 },
             )
         });
-        let preview = is_markdown(&location.path).then(|| {
+        let preview = (is_markdown(&location.path) && !self.blame).then(|| {
             self.segments(
                 "file-mode",
                 &[(true, "Preview"), (false, "Code")],
@@ -448,7 +464,7 @@ impl Main {
             .child(div().flex_1())
             .children(preview)
             .children(copy);
-        let body: AnyElement =
+        let shown: AnyElement =
             if let Some(data) = file
                 .image
                 .as_ref()
@@ -505,6 +521,10 @@ impl Main {
             } else {
                 muted("This file can’t be shown here. Open it on GitHub.").into_any_element()
             };
+        let body = match &file.text {
+            Some(text) if self.blame => self.blame_view(location, text, cx).into_any_element(),
+            _ => shown,
+        };
         panel().child(bar).child(body).into_any_element()
     }
 
@@ -692,6 +712,30 @@ impl Main {
     // Actions
 
     fn actions_tab(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
+        let section = self.actions_section;
+        let sections = self.segments(
+            "actions-section",
+            &[
+                (0u8, "Runs"),
+                (1, "Secrets"),
+                (2, "Variables"),
+                (3, "Caches"),
+            ],
+            section,
+            cx,
+            |this, section, _, _| this.actions_section = section,
+        );
+        let sections = div().flex().child(sections);
+        if section != 0 {
+            return div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(10.))
+                .child(sections)
+                .child(self.actions_admin(name, section, cx))
+                .into_any_element();
+        }
         let t = th();
         let data = self.store.repo.get(name);
         let workflows: Vec<Workflow> = data
@@ -796,6 +840,7 @@ impl Main {
             .flex_col()
             .flex_none()
             .gap(px(10.))
+            .child(sections)
             .child(bar)
             .children(error.map(|e| problem(&e)))
             .child(table)
@@ -923,6 +968,7 @@ impl Main {
                         ago(release.published_at.or(Some(release.created_at)))
                     )))
                     .children(publish)
+                    .children(self.release_tools(index, name, &release, cx))
                     .child(open),
             );
             if let Some(body) = release.body.as_deref().filter(|b| !b.is_empty()) {
@@ -951,7 +997,13 @@ impl Main {
                         "{} · {} downloads",
                         bytes(asset.size),
                         asset.download_count
-                    ))),
+                    )))
+                    .child(self.delete_asset(
+                        index * 1000 + asset_index,
+                        name,
+                        asset,
+                        cx,
+                    )),
                 );
             }
             list = list.child(entry);
@@ -1209,6 +1261,7 @@ impl Main {
             .p(px(14.))
             .overflow_y_scroll()
             .child(header)
+            .children(self.pending_deployments(&run, cx))
             .child(jobs_card);
         if !artifacts.is_empty() || artifacts_error.is_some() {
             let mut list =

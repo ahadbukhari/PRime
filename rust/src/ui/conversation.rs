@@ -1,7 +1,9 @@
 //! The description and everything said after it: comments, reviews, threads, commits and events.
 
 use super::controls::*;
+use super::sheets::EditTarget;
 use super::theme::th;
+use crate::app::state::Route;
 use crate::app::Main;
 use crate::model::*;
 use gpui_kit::component::input::Textarea;
@@ -119,6 +121,119 @@ impl Main {
         self.diff.preview = false;
     }
 
+    /// Whether the viewer wrote it, or may change what others wrote here.
+    fn may_change(&self, author: &str) -> bool {
+        let mine = self
+            .store
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.login == author);
+        mine || self.shown_detail().is_some_and(|d| d.extras.can_write)
+    }
+
+    /// The Edit button, and Delete where GitHub allows it.
+    fn change_buttons(
+        &mut self,
+        target: EditTarget,
+        key: usize,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let (edited, text) = (target.clone(), body.to_string());
+        let mut buttons = vec![self
+            .button(
+                ("edit", key),
+                Btn::new("Edit"),
+                cx,
+                move |this, window, cx| this.open_edit(edited.clone(), &text, window, cx),
+            )
+            .into_any_element()];
+        let EditTarget::Comment(kind, id) = target else {
+            return buttons;
+        };
+        if kind == CommentKind::Review {
+            return buttons;
+        }
+        let delete = self.button(
+            ("delete", key),
+            Btn::square("trash", "Delete comment"),
+            cx,
+            move |this, _, _| {
+                let id = id.clone();
+                this.confirm(
+                    "Delete comment",
+                    "Delete this comment? This can’t be undone.",
+                    "Delete",
+                    move |this: &mut Self, cx: &mut Context<Self>| {
+                        let (id, item) = (id.clone(), this.diff.item.clone());
+                        this.write(
+                            cx,
+                            "Comment deleted.",
+                            move |c| c.delete_comment(kind, &id),
+                            move |this, cx| this.load_detail(&item, true, cx),
+                        );
+                    },
+                );
+            },
+        );
+        buttons.push(delete.into_any_element());
+        buttons
+    }
+
+    /// Commits what a review comment suggests, where that can still be done.
+    fn suggestion_button(
+        &mut self,
+        thread: &ReviewThread,
+        comment: &Comment,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let replacement = suggestion_in(&comment.body)?;
+        let detail = self.shown_detail()?;
+        let item = detail.item.clone();
+        let may = self.may_change(&item.author);
+        if !may
+            || thread.outdated
+            || thread.side != Side::Right
+            || item.kind != ItemKind::PullRequest
+            || item.state != ItemState::Open
+        {
+            return None;
+        }
+        let (thread, author) = (thread.id.clone(), comment.author.clone());
+        let button = self.button(
+            ("suggestion", hashed(&comment.id)),
+            Btn::new("Commit suggestion")
+                .icon("commit")
+                .busy(self.writing),
+            cx,
+            move |this, _, _| {
+                let (item, thread) = (item.clone(), thread.clone());
+                let (replacement, author) = (replacement.clone(), author.clone());
+                let text = format!("Commit @{author}’s suggestion to this pull request’s branch?");
+                this.confirm(
+                    "Commit suggestion",
+                    text,
+                    "Commit",
+                    move |this: &mut Self, cx: &mut Context<Self>| {
+                        let (item, thread) = (item.clone(), thread.clone());
+                        let (replacement, author) = (replacement.clone(), author.clone());
+                        let id = item.id.clone();
+                        this.write(
+                            cx,
+                            "Suggestion committed.",
+                            move |c| c.apply_suggestion(&item, &thread, &replacement, &author),
+                            move |this, cx| {
+                                this.load_detail(&id, true, cx);
+                                this.refresh(false, cx);
+                            },
+                        );
+                    },
+                );
+            },
+        );
+        Some(div().flex().child(button))
+    }
+
     pub(super) fn comment_card(
         &mut self,
         comment: &Comment,
@@ -176,6 +291,23 @@ impl Main {
         );
         let reactions =
             (!comment.id.is_empty()).then(|| self.reactions(&comment.id, &comment.reactions, cx));
+        let target = if opening {
+            self.shown_detail()
+                .map(|d| EditTarget::Body(Box::new(d.item.clone())))
+        } else {
+            let kind = match comment.review_state {
+                Some(_) => CommentKind::Review,
+                None => CommentKind::Talk,
+            };
+            (!comment.id.is_empty() && !comment.body.is_empty())
+                .then(|| EditTarget::Comment(kind, comment.id.clone()))
+        };
+        let changes = match target {
+            Some(target) if self.may_change(&comment.author) => {
+                self.change_buttons(target, key, &comment.body, cx)
+            }
+            _ => Vec::new(),
+        };
         panel()
             .child(
                 div()
@@ -192,6 +324,7 @@ impl Main {
                     .children(association)
                     .children(verdict.map(|v| chip(v.0, Some(v.1))))
                     .child(div().flex_1())
+                    .children(changes)
                     .child(quote)
                     .child(copy_text)
                     .child(copy_link)
@@ -285,6 +418,13 @@ impl Main {
             let avatar = self.avatar(&comment.author, 18., cx);
             let comment_key = hashed(&comment.id);
             let reactions = self.reactions(&comment.id, &comment.reactions, cx);
+            let changes = if self.may_change(&comment.author) {
+                let target = EditTarget::Comment(CommentKind::Line, comment.id.clone());
+                self.change_buttons(target, comment_key, &comment.body, cx)
+            } else {
+                Vec::new()
+            };
+            let suggestion = self.suggestion_button(thread, comment, cx);
             card = card.child(
                 div()
                     .flex()
@@ -301,9 +441,12 @@ impl Main {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(comment.author.clone()),
                             )
-                            .child(faint(ago(comment.created_at))),
+                            .child(faint(ago(comment.created_at)))
+                            .child(div().flex_1())
+                            .children(changes),
                     )
                     .child(markdown(("thread-body", comment_key), &comment.body))
+                    .children(suggestion)
                     .child(reactions),
             );
         }
@@ -399,34 +542,41 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = th();
-        let url = commit.url.clone();
-        self.pressable(("commit", index), cx, move |_, _, cx| cx.open_url(&url))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(2.))
-            .rounded(px(6.))
-            .hover(|d| d.bg(rgba(t.raise_2)))
-            .child(icon("commit", 14., t.text_3))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(commit.headline.clone()),
-            )
-            .when_some(ci_color(commit.status), |d, color| d.child(dot(color)))
-            .child(faint(format!("{} · {}", commit.author, ago(commit.date))))
-            .child(
-                div()
-                    .font_family("Menlo")
-                    .text_size(px(11.))
-                    .text_color(rgb(t.text_2))
-                    .child(commit.sha.clone()),
-            )
-            .into_any_element()
+        let (repo, sha) = (
+            self.shown_detail()
+                .map(|d| d.item.repo.clone())
+                .unwrap_or_default(),
+            commit.sha.clone(),
+        );
+        self.pressable(("commit", index), cx, move |this, _, cx| {
+            this.open(Route::Commit(repo.clone(), sha.clone()), cx)
+        })
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(2.))
+        .rounded(px(6.))
+        .hover(|d| d.bg(rgba(t.raise_2)))
+        .child(icon("commit", 14., t.text_3))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(commit.headline.clone()),
+        )
+        .when_some(ci_color(commit.status), |d, color| d.child(dot(color)))
+        .child(faint(format!("{} · {}", commit.author, ago(commit.date))))
+        .child(
+            div()
+                .font_family("Menlo")
+                .text_size(px(11.))
+                .text_color(rgb(t.text_2))
+                .child(commit.sha.clone()),
+        )
+        .into_any_element()
     }
 
     pub(super) fn post_comment(
@@ -581,6 +731,46 @@ impl Main {
                 },
             ));
         }
+        if item.kind == ItemKind::Issue && item.state == ItemState::Open {
+            let rows = [
+                ("Close as not planned", "not_planned"),
+                ("Close as duplicate", "duplicate"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (text, reason))| {
+                let subject = item.clone();
+                self.menu_row(
+                    ("close-as-row", index),
+                    false,
+                    text,
+                    cx,
+                    move |this, _, _| {
+                        let item = subject.clone();
+                        let question = format!("{text}: {}?", item.reference());
+                        this.confirm(
+                            "Close",
+                            question,
+                            "Close",
+                            move |this: &mut Self, cx: &mut Context<Self>| {
+                                let (item, id) = (item.clone(), item.id.clone());
+                                this.write(
+                                    cx,
+                                    "Closed.",
+                                    move |c| c.close_as(&item, reason),
+                                    move |this, cx| {
+                                        this.load_detail(&id, true, cx);
+                                        this.refresh(false, cx);
+                                    },
+                                );
+                            },
+                        );
+                    },
+                )
+            })
+            .collect();
+            actions = actions.child(self.drop_down("close-as", Btn::new("Close as…"), rows, cx));
+        }
         actions = actions.child(div().flex_1());
         let mine = self
             .store
@@ -639,6 +829,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut rows: Vec<AnyElement> = vec![self.people_card(detail, cx).into_any_element()];
+        rows.push(self.planning_card(detail, cx).into_any_element());
         if !detail.checks.is_empty() {
             rows.push(self.checks_card(detail, cx).into_any_element());
         }
