@@ -9,6 +9,7 @@ mod conversation;
 mod detail;
 mod diffview;
 mod form;
+mod graph;
 mod lists;
 mod manage;
 mod menubar;

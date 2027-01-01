@@ -3,6 +3,7 @@
 use super::controls::*;
 use super::conversation::markdown;
 use super::diffview::{code_text, number, prepare, wash};
+use super::graph::{self, GraphRow};
 use super::theme::th;
 use crate::app::state::Route;
 use crate::app::Main;
@@ -24,7 +25,8 @@ impl Main {
         index: usize,
         repo: &str,
         commit: &Commit,
-        lanes: String,
+        lanes: GraphRow,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = th();
@@ -37,15 +39,10 @@ impl Main {
         .items_center()
         .gap(px(8.))
         .px(px(10.))
-        .py(px(6.))
+        .h(px(graph::ROW))
         .rounded(px(6.))
         .hover(|d| d.bg(rgba(t.raise_2)))
-        .child(
-            div()
-                .font_family("Menlo")
-                .text_color(rgb(t.text_2))
-                .child(lanes.replace(' ', "\u{a0}")),
-        )
+        .child(graph::draw(lanes, width))
         .child(
             div()
                 .flex_1()
@@ -78,8 +75,10 @@ impl Main {
                 if key.starts_with("pr:") {
                     commits.reverse();
                 }
-                for (index, (commit, lanes)) in commits.iter().zip(graph(&commits)).enumerate() {
-                    rows.push(self.commit_row(index, repo, commit, lanes, cx));
+                let graph = graph::layout(&commits);
+                let width = graph::width(&graph);
+                for (index, (commit, lanes)) in commits.iter().zip(graph).enumerate() {
+                    rows.push(self.commit_row(index, repo, commit, lanes, width, cx));
                 }
                 if commits.is_empty() {
                     rows.push(muted("No commits.").p(px(10.)).into_any_element());
@@ -327,55 +326,4 @@ pub(super) fn file_diffs(files: &[ChangedFile]) -> Vec<Div> {
         blocks.push(block);
     }
     blocks
-}
-
-// One lane per outstanding parent. Rejoin an existing lane at a shared ancestor.
-fn graph(commits: &[Commit]) -> Vec<String> {
-    let mut lanes: Vec<&str> = Vec::new();
-    commits
-        .iter()
-        .map(|c| {
-            let at = lanes.iter().position(|s| *s == c.sha).unwrap_or_else(|| {
-                lanes.push(&c.sha);
-                lanes.len() - 1
-            });
-            let mut line: String = (0..lanes.len())
-                .map(|i| if i == at { "● " } else { "│ " })
-                .collect();
-            lanes.remove(at);
-            let mut insert = at;
-            for p in &c.parents {
-                if let Some(i) = lanes.iter().position(|s| *s == p) {
-                    line.push_str(if i < at { "╯ " } else { "╰ " });
-                } else {
-                    if insert > at {
-                        line.push_str("╲ ")
-                    }
-                    lanes.insert(insert, p);
-                    insert += 1;
-                }
-            }
-            line
-        })
-        .collect()
-}
-#[cfg(test)]
-mod tests {
-    use super::graph;
-    use crate::model::Commit;
-    #[test]
-    fn fork_and_join() {
-        let make = |sha: &str, p: Vec<&str>| Commit {
-            sha: sha.into(),
-            parents: p.into_iter().map(String::from).collect(),
-            ..Default::default()
-        };
-        let g = graph(&[
-            make("m", vec!["a", "b"]),
-            make("a", vec!["p"]),
-            make("b", vec!["p"]),
-            make("p", vec![]),
-        ]);
-        assert_eq!(g, ["● ╲ ", "● │ ", "│ ● ╯ ", "● "]);
-    }
 }
