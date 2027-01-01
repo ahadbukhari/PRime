@@ -90,6 +90,7 @@ pub fn item(v: &Value) -> Option<WorkItem> {
         url: text(&v["url"]),
         repo: text(&repository["nameWithOwner"]),
         author: author(&v["author"]),
+        assignees: nodes(&v["assignees"]).map(author).collect(),
         state: match v["state"].as_str().or_else(|| v["issueState"].as_str()) {
             Some("CLOSED") => ItemState::Closed,
             Some("MERGED") => ItemState::Merged,
@@ -127,6 +128,9 @@ pub fn items(v: &Value) -> Vec<WorkItem> {
 
 pub fn repo(v: &Value) -> Option<Repo> {
     Some(Repo {
+        via_cli: false,
+        viewer_permission: opt(&v["viewerPermission"]),
+        viewer_can_create_issues: v["viewerCanCreateIssues"].as_bool(),
         id: opt(&v["id"])?,
         full_name: text(&v["nameWithOwner"]),
         description: text(&v["description"]),
@@ -170,4 +174,41 @@ pub fn commit(v: &Value) -> Option<CommitSummary> {
             .into(),
         date: date(&v["committedDate"]),
     })
+}
+
+#[test]
+fn repository_permissions_distinguish_issues_from_push_access() {
+    for (role, push) in [
+        ("READ", false),
+        ("TRIAGE", false),
+        ("WRITE", true),
+        ("MAINTAIN", true),
+        ("ADMIN", true),
+    ] {
+        let mut r = repo(
+            &serde_json::json!({"id":"repo","viewerPermission":role,"viewerCanCreateIssues":true}),
+        )
+        .unwrap();
+        r.via_cli = true;
+        assert_eq!(r.can_push(), push);
+        assert!(r.can_open_issue());
+        r.viewer_can_create_issues = Some(false);
+        assert!(!r.can_open_issue());
+        r.archived = true;
+        assert!(!r.can_push());
+    }
+}
+
+#[test]
+fn issue_assignees_are_searchable_and_independent_of_author() {
+    let mut data = serde_json::json!({
+        "id":"i1","title":"A task","author":{"login":"writer"},
+        "assignees":{"nodes":[]}
+    });
+    assert!(item(&data).unwrap().assignees.is_empty());
+    data["assignees"]["nodes"] = serde_json::json!([{"login":"Alice"},{"login":"Bob"}]);
+    let issue = item(&data).unwrap();
+    assert_eq!(issue.assignees, ["Alice", "Bob"]);
+    assert!(issue.matches("@bob"));
+    assert!(!issue.matches("@writer"));
 }

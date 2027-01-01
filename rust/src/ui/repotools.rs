@@ -130,6 +130,17 @@ impl Main {
                 });
             },
         ));
+        if self
+            .store
+            .repo_named(repo)
+            .is_some_and(|r| r.private && r.via_cli)
+        {
+            let path = format!("/repos/{repo}");
+            let (details, _) = self.want(&format!("repo:{repo}"), cx, move |c| c.get(path));
+            if !details.is_some_and(|v| v["allow_forking"] == true) {
+                return buttons;
+            }
+        }
         let (path, name) = (format!("/repos/{repo}/forks"), repo.to_string());
         buttons.push(self.small("fork", "Fork", cx, move |this, _, _| {
             let path = path.clone();
@@ -198,6 +209,11 @@ impl Main {
     ) -> Vec<AnyElement> {
         let mut tools = Vec::new();
         let repo = location.repo.full_name.clone();
+        let can_push = self
+            .store
+            .repo_named(&repo)
+            .unwrap_or(&location.repo)
+            .can_push();
         if location.directory {
             tools.push(
                 self.small("code-search", "Search code", cx, move |this, window, cx| {
@@ -218,6 +234,9 @@ impl Main {
                     );
                 }),
             );
+            if !can_push {
+                return tools;
+            }
             let folder = location.clone();
             tools.push(
                 self.small("new-file", "New file", cx, move |this, window, cx| {
@@ -273,6 +292,9 @@ impl Main {
             )
             .into_any_element(),
         );
+        if !can_push {
+            return tools;
+        }
         let Some(text) = file.filter(|f| !f.truncated).and_then(|f| f.text) else {
             return tools;
         };

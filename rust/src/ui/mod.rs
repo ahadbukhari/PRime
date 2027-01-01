@@ -80,6 +80,7 @@ pub struct Fields {
     pub filter_repos: Entity<InputState>,
     pub filter_settings: Entity<InputState>,
     /// The filters of a repository's Pull Requests and Issues tabs.
+    filter_source: Option<(String, bool)>,
     pub author: Entity<InputState>,
     pub assignee: Entity<InputState>,
     pub label: Entity<InputState>,
@@ -105,6 +106,7 @@ impl Fields {
             filter_files: line("Filter files", window, cx),
             filter_repos: line("Filter repositories", window, cx),
             filter_settings: line("Find a setting", window, cx),
+            filter_source: None,
             author: line("Author", window, cx),
             assignee: line("Assignee", window, cx),
             label: line("Label", window, cx),

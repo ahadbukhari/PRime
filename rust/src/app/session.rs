@@ -14,7 +14,6 @@ use std::time::Duration;
 struct Refreshed {
     viewer: Option<Viewer>,
     pulls: Vec<(PrFilter, ItemPages)>,
-    issues: ItemPages,
 }
 
 /// The first failure is the one to show; a rate limit wins, since what was refused is owed.
@@ -22,8 +21,7 @@ fn run_queries(
     client: &Client,
     login: &str,
     pages: &[(PrFilter, usize)],
-    issue_pages: usize,
-) -> Result<(Vec<(PrFilter, ItemPages)>, ItemPages), Error> {
+) -> Result<Vec<(PrFilter, ItemPages)>, Error> {
     std::thread::scope(|scope| {
         let pulls: Vec<_> = pages
             .iter()
@@ -32,10 +30,6 @@ fn run_queries(
                 (filter, scope.spawn(move || client.search(&query, pages)))
             })
             .collect();
-        let issues = client.search(
-            "is:issue is:open archived:false assignee:@me sort:updated-desc",
-            issue_pages,
-        );
         let mut result = Vec::new();
         for (filter, task) in pulls {
             let found = task
@@ -43,7 +37,7 @@ fn run_queries(
                 .map_err(|_| Error::Api("The search stopped unexpectedly.".into()))??;
             result.push((filter, found));
         }
-        Ok((result, issues?))
+        Ok(result)
     })
 }
 
@@ -208,6 +202,7 @@ impl Main {
             persist::clear_workspace();
         }
         if let Some(snapshot) = persist::snapshot(&owner) {
+            client.restore_cli_repos(&viewer.login, &snapshot.repos);
             self.restore(snapshot);
         }
         let workspace = persist::workspace(&owner).filter(|_| restoring && remember);
@@ -506,13 +501,8 @@ impl Main {
                 cx.background_executor()
                     .spawn(async move {
                         let viewer = client.viewer().ok();
-                        run_queries(&client, &login, &pages, issue_pages).map(|(pulls, issues)| {
-                            Refreshed {
-                                viewer,
-                                pulls,
-                                issues,
-                            }
-                        })
+                        run_queries(&client, &login, &pages)
+                            .map(|pulls| Refreshed { viewer, pulls })
                     })
                     .await
             };
@@ -528,7 +518,6 @@ impl Main {
                                 this.store.viewer = Some(viewer);
                             }
                             this.store.pulls = found.pulls.into_iter().collect();
-                            this.store.issues = found.issues;
                             this.notify_about_new_prs();
                             this.banner = None;
                             this.load_inbox(cx);
@@ -570,22 +559,49 @@ impl Main {
                     cx.notify();
                 });
             }
-            let Ok(targets) = this.update(cx, |this, _| {
-                this.store
-                    .repos
-                    .iter()
-                    .filter(|r| !r.archived)
-                    .take(20)
-                    .map(|r| r.full_name.clone())
-                    .collect::<Vec<_>>()
+            let Ok(Some(repos)) = this.update(cx, |this, _| {
+                (this.generation == generation).then(|| this.store.repos.clone())
             }) else {
                 return;
             };
+            let targets: Vec<_> = repos
+                .iter()
+                .filter(|r| !r.archived)
+                .take(20)
+                .map(|r| r.full_name.clone())
+                .collect();
+            let asking = client.clone();
+            let issues = cx
+                .background_executor()
+                .spawn(async move { asking.repository_issues(&repos, issue_pages) });
             let asking = client.clone();
             let runs = cx
                 .background_executor()
-                .spawn(async move { recent_runs(&asking, &targets) })
-                .await;
+                .spawn(async move { recent_runs(&asking, &targets) });
+            let result = issues.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok((items, counts)) => {
+                        this.store.issues_error =
+                            (counts.len() < this.store.repos.len()).then(|| {
+                                "Some repositories could not be read. Refresh to try again."
+                                    .to_string()
+                            });
+                        this.store.issues = items;
+                        for repo in &mut this.store.repos {
+                            if let Some(count) = counts.get(&repo.full_name) {
+                                repo.open_issues = *count;
+                            }
+                        }
+                    }
+                    Err(error) => this.store.issues_error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+            let runs = runs.await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;

@@ -326,7 +326,7 @@ impl Main {
             Vec::new(),
             cx,
         );
-        if let Some(repo) = repo {
+        if let Some(repo) = repo.filter(|name| self.store.can_push(name)) {
             self.pick_repo(repo, cx);
         }
     }
@@ -567,6 +567,13 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .store
+            .repo_named(&repo)
+            .is_some_and(|r| !r.can_open_issue())
+        {
+            return self.toast("You can’t create issues in this repository.", cx);
+        }
         let title = line("Title", "", window, cx);
         let body = area("Description (Markdown)", window, cx);
         let key = format!("issue:{repo}");
@@ -896,6 +903,7 @@ impl Main {
                     crate::persist::save_settings(&self.settings);
                 }
                 let id = item.id.clone();
+                let repo = item.repo.clone();
                 let done = if auto {
                     "Auto-merge enabled."
                 } else {
@@ -912,6 +920,9 @@ impl Main {
                         }
                     },
                     move |this, cx| {
+                        if !auto {
+                            this.repo_items_changed(&repo, cx);
+                        }
                         this.load_detail(&id, true, cx);
                         this.refresh(false, cx);
                     },
@@ -955,6 +966,7 @@ impl Main {
                                 this.sheet = None;
                                 this.save_note(key, String::new(), String::new());
                                 this.toast("Pull request created.", cx);
+                                this.repo_items_changed(&item.repo, cx);
                                 this.open(Route::Item(Box::new(item)), cx);
                                 this.refresh(false, cx);
                             }
@@ -990,7 +1002,7 @@ impl Main {
                     move |c| c.create_issue(&repo, &issue),
                     move |this, cx| {
                         this.save_note(format!("issue:{name}"), String::new(), String::new());
-                        this.load_repo_tab(&name, true, cx);
+                        this.repo_items_changed(&name, cx);
                         this.refresh(false, cx);
                     },
                 );
@@ -1391,7 +1403,7 @@ impl Main {
                     .store
                     .repos
                     .iter()
-                    .filter(|r| !r.archived)
+                    .filter(|r| r.can_push())
                     .take(100)
                     .map(|r| r.full_name.clone())
                     .collect();

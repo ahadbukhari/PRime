@@ -411,6 +411,11 @@ pub fn detail(item: &WorkItem) -> ItemDetail {
     }
     timeline.push(Entry::Event(Event {
         id: "e1".into(),
+        kind: "LabeledEvent".into(),
+        label: Some(Label {
+            name: "enhancement".into(),
+            color: "a2eeef".into(),
+        }),
         text: "added a label".into(),
         actor: "octocat".into(),
         date: hours(1),

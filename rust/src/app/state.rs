@@ -345,7 +345,10 @@ pub struct Inbox {
 
 #[derive(Default)]
 pub struct RepoData {
+    /// Repositories opened outside the viewer's directory.
+    pub counts: Load<(i64, i64)>,
     pub items: Load<(ItemPages, ItemPages)>,
+    pub items_revision: u64,
     pub pr_pages: usize,
     pub issue_pages: usize,
     pub releases: Load<Vec<Release>>,
@@ -377,6 +380,8 @@ pub struct Store {
     pub viewer: Option<Viewer>,
     pub pulls: HashMap<PrFilter, ItemPages>,
     pub issues: ItemPages,
+    pub issue_filter: u8,
+    pub issues_error: Option<String>,
     pub list_pages: HashMap<OpenList, usize>,
     pub history: HashMap<HistoryKey, Load<ItemPages>>,
     pub history_pages: HashMap<HistoryKey, usize>,
@@ -412,8 +417,47 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn can_push(&self, name: &str) -> bool {
+        self.repo_named(name).is_none_or(Repo::can_push)
+    }
+
     pub fn repo_named(&self, name: &str) -> Option<&Repo> {
         self.repos.iter().find(|r| r.full_name == name)
+    }
+
+    /// None means the repository hasn't been read yet. A known zero is useful too.
+    pub fn open_counts(&self, name: &str) -> Option<(i64, i64)> {
+        self.repo_named(name)
+            .map(|r| (r.open_prs, r.open_issues))
+            .or_else(|| {
+                let data = self.repo.get(name)?;
+                data.items
+                    .value
+                    .as_ref()
+                    .map(|(prs, issues)| (prs.total, issues.total))
+                    .or(data.counts.value)
+            })
+    }
+
+    pub fn finish_repo_items(
+        &mut self,
+        name: &str,
+        revision: u64,
+        result: Result<(ItemPages, ItemPages), String>,
+    ) {
+        let Some(data) = self.repo.get_mut(name) else {
+            return;
+        };
+        if data.items_revision != revision {
+            return;
+        }
+        if let Ok((prs, issues)) = &result {
+            if let Some(repo) = self.repos.iter_mut().find(|r| r.full_name == name) {
+                repo.open_prs = prs.total;
+                repo.open_issues = issues.total;
+            }
+        }
+        data.items.finish(result);
     }
 
     /// The repository, or a bare stand-in while the list isn't read.
@@ -472,5 +516,54 @@ impl Store {
             .filter(|i| i.number > 0 && seen.insert(i.id.clone()))
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod repo_count_tests {
+    use super::*;
+
+    fn pages(total: i64) -> ItemPages {
+        ItemPages {
+            total,
+            has_more: total > 50,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn unknown_counts_are_distinct_from_empty_lists() {
+        let mut store = Store::default();
+        assert_eq!(store.open_counts("org/app"), None);
+        store.repo.entry("org/app".into()).or_default().counts = Load::ready((5, 10));
+        assert_eq!(store.open_counts("org/app"), Some((5, 10)));
+        store.finish_repo_items("org/app", 0, Ok((pages(0), pages(123))));
+        assert_eq!(store.open_counts("org/app"), Some((0, 123)));
+    }
+
+    #[test]
+    fn latest_open_totals_update_the_directory_and_survive_errors() {
+        let mut store = Store::default();
+        store.repos.push(Repo {
+            full_name: "org/app".into(),
+            open_prs: 9,
+            open_issues: 42,
+            ..Default::default()
+        });
+        assert_eq!(store.open_counts("org/app"), Some((9, 42)));
+        store
+            .repo
+            .entry("org/app".into())
+            .or_default()
+            .items_revision = 2;
+        store.finish_repo_items("org/app", 2, Ok((pages(71), pages(0))));
+        store.finish_repo_items("org/app", 1, Ok((pages(3), pages(12))));
+        store.finish_repo_items("org/app", 2, Err("offline".into()));
+        assert_eq!(store.open_counts("org/app"), Some((71, 0)));
+        assert_eq!(store.repos[0].open_issues, 0);
+        assert_eq!(
+            store.repo["org/app"].items.value.as_ref().unwrap().0.total,
+            71
+        );
     }
 }

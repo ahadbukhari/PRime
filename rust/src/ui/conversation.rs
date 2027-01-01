@@ -535,6 +535,98 @@ impl Main {
         card.child(div().flex().gap(px(8.)).children(reply).children(resolve))
     }
 
+    fn activity_event(
+        &mut self,
+        index: usize,
+        event: &crate::model::Event,
+        labels: &[&Label],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = th();
+        let (symbol, color) = match event.kind.as_str() {
+            "LabeledEvent" | "UnlabeledEvent" => ("tag", t.text_2),
+            "AssignedEvent" | "UnassignedEvent" => ("user", t.text_2),
+            "CrossReferencedEvent" => ("comment", t.blue),
+            "MergedEvent" => ("pr", t.purple),
+            "ClosedEvent" => ("check", t.purple),
+            "ReopenedEvent" => ("restart", t.green),
+            "HeadRefForcePushedEvent" => ("commit", t.amber),
+            "ReadyForReviewEvent" | "ReviewRequestedEvent" => ("eye", t.green),
+            "ConvertToDraftEvent" => ("pr", t.text_3),
+            _ => ("list", t.text_2),
+        };
+        let mut content = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .child(self.avatar(&event.actor, 18., cx))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(event.actor.clone()),
+            );
+        if labels.is_empty() {
+            content = content.child(
+                muted(event.text.clone())
+                    .min_w_0()
+                    .when(!event.url.is_empty(), |d| d.text_color(rgb(t.blue))),
+            );
+        } else {
+            let verb = if event.kind == "LabeledEvent" {
+                "added"
+            } else {
+                "removed"
+            };
+            content = content
+                .child(muted(verb))
+                .children(labels.iter().map(|l| label_chip(&l.name, &l.color)));
+        }
+        if let Some(date) = event.date {
+            content = content.child(faint(ago(Some(date))));
+        }
+        let url = event.url.clone();
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .py(px(6.))
+            .pr(px(8.))
+            .child(
+                div()
+                    .size(px(26.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(rgb(t.card))
+                    .p(px(2.))
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded_full()
+                            .bg(rgba(color << 8 | 0x1c))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(symbol, 13., color)),
+                    ),
+            )
+            .child(content);
+        if url.is_empty() {
+            line.into_any_element()
+        } else {
+            line.id(("event", index))
+                .cursor_pointer()
+                .rounded(px(6.))
+                .hover(|d| d.bg(rgba(t.raise)))
+                .child(icon("open", 12., t.blue))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .into_any_element()
+        }
+    }
+
     fn commit_line(
         &self,
         index: usize,
@@ -559,7 +651,7 @@ impl Main {
         .py(px(2.))
         .rounded(px(6.))
         .hover(|d| d.bg(rgba(t.raise_2)))
-        .child(icon("commit", 14., t.text_3))
+        .child(div().bg(rgb(t.card)).child(icon("commit", 14., t.text_3)))
         .child(
             div()
                 .flex_1()
@@ -715,11 +807,13 @@ impl Main {
                     let message = if open { "Closed." } else { "Reopened." };
                     let act = move |this: &mut Self, cx: &mut Context<Self>| {
                         let (item, id) = (item.clone(), id.clone());
+                        let repo = item.repo.clone();
                         this.write(
                             cx,
                             message,
                             move |c| c.set_state(&item, !open),
                             move |this, cx| {
+                                this.repo_items_changed(&repo, cx);
                                 this.load_detail(&id, true, cx);
                                 this.refresh(false, cx);
                             },
@@ -757,11 +851,13 @@ impl Main {
                             "Close",
                             move |this: &mut Self, cx: &mut Context<Self>| {
                                 let (item, id) = (item.clone(), item.id.clone());
+                                let repo = item.repo.clone();
                                 this.write(
                                     cx,
                                     "Closed.",
                                     move |c| c.close_as(&item, reason),
                                     move |this, cx| {
+                                        this.repo_items_changed(&repo, cx);
                                         this.load_detail(&id, true, cx);
                                         this.refresh(false, cx);
                                     },
@@ -886,7 +982,24 @@ impl Main {
                 .into_any_element(),
             );
         }
-        for (index, entry) in detail.timeline.iter().enumerate() {
+        let mut timeline = detail.timeline.iter().enumerate().peekable();
+        let mut history = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_0()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(22.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.))
+                    .bg(rgba(th().line_2)),
+            );
+        let mut has_history = false;
+        while let Some((index, entry)) = timeline.next() {
             let talk = matches!(entry, Entry::Comment(_) | Entry::Thread(_));
             if (shown == 1 && !talk) || (shown == 2 && talk) {
                 continue;
@@ -909,39 +1022,34 @@ impl Main {
                     .into_any_element(),
                 Entry::Commit(commit) => self.commit_line(index, commit, cx),
                 Entry::Event(event) => {
-                    let url = event.url.clone();
-                    let line = div()
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .gap(px(8.))
-                        .px(px(10.))
-                        .child(div().pt(px(5.)).child(dot(th().text_3)))
-                        .child(
-                            muted(format!(
-                                "{} {} · {}",
-                                event.actor,
-                                event.text,
-                                ago(event.date)
-                            ))
-                            .flex_1()
-                            .min_w_0(),
-                        );
-                    if url.is_empty() {
-                        line.into_any_element()
-                    } else {
-                        line.id(("event", index))
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .into_any_element()
+                    let mut labels: Vec<_> = event.label.iter().collect();
+                    while let Some((_, Entry::Event(next))) = timeline.peek() {
+                        if !same_label_batch(event, next) {
+                            break;
+                        }
+                        labels.extend(next.label.iter());
+                        timeline.next();
                     }
+                    self.activity_event(index, event, &labels, cx)
                 }
             };
-            rows.push(row);
+            has_history = true;
+            let block = div().relative().flex_none().min_w_0();
+            history = history.child(match entry {
+                Entry::Event(_) => block.pl(px(10.)).child(row),
+                Entry::Commit(_) => block.pl(px(6.)).py(px(5.)).child(row),
+                _ => block.py(px(5.)).child(row),
+            });
+        }
+        if has_history {
+            rows.push(history.into_any_element());
         }
         rows.push(self.composer(detail, cx));
         div()
-            .id("conversation")
+            .id(SharedString::from(format!(
+                "conversation:{}:{shown}",
+                detail.item.id
+            )))
             .flex()
             .flex_col()
             .flex_1()
@@ -951,5 +1059,44 @@ impl Main {
             .overflow_y_scroll()
             .children(rows)
             .into_any_element()
+    }
+}
+
+fn same_label_batch(first: &crate::model::Event, next: &crate::model::Event) -> bool {
+    first.label.is_some()
+        && next.label.is_some()
+        && first.kind == next.kind
+        && first.actor == next.actor
+        && first
+            .date
+            .zip(next.date)
+            .is_some_and(|(a, b)| (b - a).num_seconds().abs() < 60)
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::same_label_batch;
+    use crate::model::Label;
+    #[test]
+    fn group_only_related_label_changes() {
+        let first = crate::model::Event {
+            id: "1".into(),
+            kind: "LabeledEvent".into(),
+            actor: "alex".into(),
+            label: Some(Label::default()),
+            date: Some(chrono::Utc::now()),
+            text: String::new(),
+            url: String::new(),
+        };
+        let mut next = first.clone();
+        assert!(same_label_batch(&first, &next));
+        next.actor = "kim".into();
+        assert!(!same_label_batch(&first, &next));
+        next = first.clone();
+        next.kind = "UnlabeledEvent".into();
+        assert!(!same_label_batch(&first, &next));
+        next = first.clone();
+        next.date = first.date.map(|d| d + chrono::Duration::minutes(1));
+        assert!(!same_label_batch(&first, &next));
     }
 }

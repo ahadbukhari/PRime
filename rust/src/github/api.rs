@@ -45,6 +45,12 @@ fn rest_item(v: &Value, kind: ItemKind, repo: &str) -> Result<WorkItem> {
         url: text(&v["html_url"]),
         repo: repo.into(),
         author: author(&v["user"]),
+        assignees: v["assignees"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(author)
+            .collect(),
         state: if flag(&v["merged"]) {
             ItemState::Merged
         } else if v["state"] == "closed" {
@@ -110,12 +116,14 @@ impl Client {
     pub fn repositories(&self) -> Result<Vec<Repo>> {
         let mut result = Vec::new();
         let mut cursor: Option<String> = None;
+        let mut login = String::new();
         // Capped at 500 repositories to keep refreshes quick.
         for _ in 0..10 {
             let variables = cursor
                 .as_ref()
                 .map_or(json!({}), |c| json!({ "cursor": c }));
             let data = self.graphql(queries::REPOSITORIES, variables)?;
+            login = text(&data["viewer"]["login"]);
             let page = &data["viewer"]["repositories"];
             result.extend(nodes(page).filter_map(repo));
             cursor = next(page);
@@ -123,7 +131,71 @@ impl Client {
                 break;
             }
         }
+        self.supplement(&login, &mut result);
         Ok(result)
+    }
+
+    /// Fetch a page for every repository, so busy projects cannot crowd out smaller ones.
+    pub fn repository_issues(
+        &self,
+        repos: &[Repo],
+        pages: usize,
+    ) -> Result<(ItemPages, HashMap<String, i64>)> {
+        let fields = format!("issues(first:50, after:$cursor, states:OPEN, orderBy:{{field:UPDATED_AT,direction:DESC}}) {{
+            totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}", queries::ISSUE_FIELDS);
+        let batch = format!("query($ids:[ID!]!, $cursor:String) {{ nodes(ids:$ids) {{ ... on Repository {{ nameWithOwner {fields} }} }} }}");
+        let older = format!("query($owner:String!, $name:String!, $cursor:String) {{ repository(owner:$owner,name:$name) {{ {fields} }} }}");
+        let mut result = ItemPages::default();
+        let mut counts = HashMap::new();
+        for cli in [false, true] {
+            let group: Vec<_> = repos.iter().filter(|r| r.via_cli == cli).collect();
+            for chunk in group.chunks(50) {
+                let ids: Vec<_> = chunk.iter().map(|r| &r.id).collect();
+                let vars = json!({"ids":ids});
+                let data = if cli {
+                    match self.cli_issue_batch(chunk, &batch, &vars) {
+                        Ok(data) => data,
+                        // Missing counts trigger the partial-results warning in the Issues tab.
+                        Err(_) if !counts.is_empty() => continue,
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    self.graphql(&batch, vars)?
+                };
+                let nodes = data["nodes"]
+                    .as_array()
+                    .ok_or_else(|| api_error("GitHub did not return the repository list."))?;
+                for node in nodes {
+                    let Some(name) = node["nameWithOwner"].as_str() else {
+                        continue;
+                    };
+                    let page = &node["issues"];
+                    let Some(total) = page["totalCount"].as_i64() else {
+                        continue;
+                    };
+                    counts.insert(name.to_string(), total);
+                    result.total += total;
+                    result.items.extend(items(page));
+                    let mut cursor = next(page);
+                    for _ in 1..pages {
+                        let Some(after) = cursor.take() else {
+                            break;
+                        };
+                        let mut vars = repo_variables(name)?;
+                        vars["cursor"] = json!(after);
+                        let found = self.graphql(&older, vars)?;
+                        let page = &found["repository"]["issues"];
+                        result.append(items(page));
+                        cursor = next(page);
+                    }
+                    result.has_more |= cursor.is_some();
+                }
+            }
+        }
+        result
+            .items
+            .sort_by_key(|i| std::cmp::Reverse(i.updated_at));
+        Ok((result, counts))
     }
 
     /// A repository's open pull requests and issues, as many pages of 50 of each as asked for.
@@ -1082,19 +1154,30 @@ impl Client {
         None
     }
 
+    pub fn repository_counts(&self, name: &str) -> Result<(i64, i64)> {
+        let summary = self
+            .repository_summary(repo_variables(name)?)?
+            .ok_or_else(|| api_error("Repository not found."))?;
+        Ok((summary.open_prs, summary.open_issues))
+    }
+
+    fn repository_summary(&self, variables: Value) -> Result<Option<Repo>> {
+        let query = format!(
+                "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {} }} }}",
+                queries::REPO_FIELDS
+            );
+        let data = self.graphql(&query, variables)?;
+        Ok(repo(&data["repository"]))
+    }
+
     // Search
 
     /// The one repository or item a typed reference names.
     pub fn resolve(&self, reference: &crate::quick::Reference) -> Result<SearchResults> {
         let variables = json!({ "owner": reference.owner, "name": reference.name });
         let Some(number) = reference.number else {
-            let query = format!(
-                "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {} }} }}",
-                queries::REPO_FIELDS
-            );
-            let data = self.graphql(&query, variables)?;
             return Ok(SearchResults {
-                repos: repo(&data["repository"]).into_iter().collect(),
+                repos: self.repository_summary(variables)?.into_iter().collect(),
                 items: Vec::new(),
             });
         };

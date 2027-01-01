@@ -58,11 +58,23 @@ impl Main {
         let repo = self.store.repo_or_stub(name);
         let tab = self.location.repo_tab;
         let tabs: Vec<(RepoTab, &str)> = RepoTab::ALL.iter().map(|t| (*t, t.title())).collect();
-        let tabs = self.segments("repo-tabs", &tabs, tab, cx, |this, tab, _, cx| {
-            let mut location = this.location.clone();
-            location.repo_tab = tab;
-            this.go(location, cx);
-        });
+        let counts = self.store.open_counts(name);
+        let tabs = self.counted_segments(
+            "repo-tabs",
+            &tabs,
+            tab,
+            |tab| match tab {
+                RepoTab::PullRequests => counts.map(|(prs, _)| prs),
+                RepoTab::Issues => counts.map(|(_, issues)| issues),
+                _ => None,
+            },
+            cx,
+            |this, tab, _, cx| {
+                let mut location = this.location.clone();
+                location.repo_tab = tab;
+                this.go(location, cx);
+            },
+        );
         let url = repo.url.clone();
         let open = self.button(
             "repo-open",
@@ -94,8 +106,14 @@ impl Main {
                     .child(div().flex_1().min_w_0().child(title(name)))
                     .when(repo.private, |d| d.child(chip("Private", None)))
                     .when(repo.archived, |d| d.child(chip("Archived", Some(t.amber))))
+                    .when(repo.via_cli, |d| {
+                        d.child(chip(format!("GitHub CLI · {}", repo.role()), Some(t.blue)))
+                    })
                     .children(self.repo_buttons(name, cx))
-                    .child(invite)
+                    .when(
+                        repo.viewer_permission.as_deref() == Some("ADMIN") && !repo.archived,
+                        |d| d.child(invite),
+                    )
                     .child(open),
             )
             .when(!repo.description.is_empty(), |d| {
@@ -106,7 +124,7 @@ impl Main {
                     repo.language.clone(),
                     Some(format!("★ {}", repo.stars)),
                     Some(format!("{} forks", repo.forks)),
-                    Some(if repo.private { "Private" } else { "Public" }.to_string()),
+                    (!repo.private).then(|| "Public".to_string()),
                 ]
                 .into_iter()
                 .flatten()
@@ -146,7 +164,7 @@ impl Main {
             .child(header)
             .child(
                 div()
-                    .id("repo-body")
+                    .id(SharedString::from(format!("repo-body:{name}:{tab:?}")))
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -534,14 +552,21 @@ impl Main {
         &mut self,
         name: &str,
         issues: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let choice = self
-            .repo_lists
-            .get(&(name.to_string(), issues))
-            .cloned()
-            .unwrap_or_default();
+        let source = (name.to_string(), issues);
+        let choice = self.repo_lists.get(&source).cloned().unwrap_or_default();
+        if self.fields.filter_source.as_ref() != Some(&source) {
+            self.fields.filter_source = Some(source);
+            for (field, value) in [
+                (&self.fields.author, &choice.filters.author),
+                (&self.fields.assignee, &choice.filters.assignee),
+                (&self.fields.label, &choice.filters.label),
+            ] {
+                super::set_text(field, value, window, cx);
+            }
+        }
         let states: Vec<(PrState, &str)> = if issues {
             vec![(PrState::Open, "Open"), (PrState::Closed, "Closed")]
         } else {
@@ -635,7 +660,16 @@ impl Main {
             .child(apply)
             .children(clear)
             .child(div().flex_1())
-            .child(new);
+            .when(
+                self.store.repo_named(name).is_none_or(|repo| {
+                    if issues {
+                        repo.can_open_issue()
+                    } else {
+                        repo.can_push()
+                    }
+                }),
+                |d| d.child(new),
+            );
 
         let key = self.repo_list_key(name, issues);
         let (pages, loading, error) = match &key {
@@ -665,9 +699,32 @@ impl Main {
         };
         let mut table = card().flex_none().py(px(4.));
         let more = pages.as_ref().is_some_and(|p| p.has_more);
+        let noun = if issues { "issues" } else { "pull requests" };
+        let summary = pages.as_ref().map(|pages| {
+            let loaded = pages.items.len();
+            let total = pages.total.max(loaded as i64);
+            let amount = if total > loaded as i64 {
+                format!("{loaded} of {total}")
+            } else {
+                total.to_string()
+            };
+            let label = if choice.filters.is_empty() {
+                "Results"
+            } else {
+                "Matching results"
+            };
+            faint(format!("{label} · {amount}"))
+        });
         match pages {
             Some(pages) if pages.items.is_empty() => {
-                table = table.child(muted("Nothing here.").p(px(12.)))
+                let message = if !choice.filters.is_empty() {
+                    format!("No {noun} match these filters.")
+                } else if choice.state == PrState::All {
+                    format!("No {noun}.")
+                } else {
+                    format!("No {} {noun}.", choice.state.title().to_lowercase())
+                };
+                table = table.child(muted(message).p(px(12.)))
             }
             Some(pages) => {
                 for (index, item) in pages.items.into_iter().enumerate() {
@@ -704,6 +761,7 @@ impl Main {
             .flex_none()
             .gap(px(10.))
             .child(bar)
+            .children(summary)
             .children(error.map(|e| problem(&e)))
             .child(table)
             .into_any_element()
@@ -847,7 +905,7 @@ impl Main {
                 )
             })
             .collect();
-        let dispatch = (!run_rows.is_empty()).then(|| {
+        let dispatch = (self.store.can_push(name) && !run_rows.is_empty()).then(|| {
             self.drop_down(
                 "run-workflow",
                 Btn::new("Run workflow").icon("play"),
@@ -897,6 +955,7 @@ impl Main {
     // Releases
 
     fn releases_tab(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
+        let can_push = self.store.can_push(name);
         let t = th();
         let load = self.store.repo.get(name).map(|r| &r.releases);
         let builds: Vec<Run> = self
@@ -955,7 +1014,7 @@ impl Main {
                     .gap(px(8.))
                     .justify_end()
                     .child(history)
-                    .child(new),
+                    .when(can_push, |d| d.child(new)),
             )
             .children(builds_error.map(|e| problem(&e)));
         list = list.children(error.clone().map(|e| problem(&e)));
@@ -975,7 +1034,7 @@ impl Main {
                 cx,
                 move |_, _, cx| cx.open_url(&url),
             );
-            let publish = release.draft.then(|| {
+            let publish = (can_push && release.draft).then(|| {
                 let (repo, id, tag) = (name.to_string(), release.id, release.tag_name.clone());
                 self.button(
                     ("publish", index),
@@ -1050,7 +1109,9 @@ impl Main {
                         ago(release.published_at.or(Some(release.created_at)))
                     )))
                     .children(publish)
-                    .children(self.release_tools(index, name, &release, cx))
+                    .when(can_push, |d| {
+                        d.children(self.release_tools(index, name, &release, cx))
+                    })
                     .child(open),
             );
             if let Some(body) = release.body.as_deref().filter(|b| !b.is_empty()) {
@@ -1080,12 +1141,9 @@ impl Main {
                         bytes(asset.size),
                         asset.download_count
                     )))
-                    .child(self.delete_asset(
-                        index * 1000 + asset_index,
-                        name,
-                        asset,
-                        cx,
-                    )),
+                    .when(can_push, |d| {
+                        d.child(self.delete_asset(index * 1000 + asset_index, name, asset, cx))
+                    }),
                 );
             }
             list = list.child(entry);
@@ -1125,7 +1183,8 @@ impl Main {
             this.load_run(run, true, cx);
             this.refresh(false, cx);
         };
-        if state.active() {
+        let can_push = self.store.can_push(&repo);
+        if can_push && state.active() {
             let run = asked.clone();
             actions = actions.child(
                 self.button(
@@ -1154,7 +1213,7 @@ impl Main {
                     },
                 ),
             );
-        } else {
+        } else if can_push {
             for (name, text, failed_only) in [
                 ("rerun-all", "Re-run all jobs", false),
                 ("rerun-failed", "Re-run failed jobs", true),
@@ -1243,7 +1302,7 @@ impl Main {
                 for (index, job) in jobs.into_iter().enumerate() {
                     let opened = open_job == Some(job.id);
                     let (run_for, job_id) = (run.clone(), job.id);
-                    let rerun = (!state.active()).then(|| {
+                    let rerun = (can_push && !state.active()).then(|| {
                         let run = run.clone();
                         self.button(
                             ("rerun-job", index),

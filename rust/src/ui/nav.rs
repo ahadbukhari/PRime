@@ -205,7 +205,7 @@ impl Main {
                 if selected { t.accent_text } else { t.text_3 },
             ))
             .child(div().flex_1().min_w_0().truncate().child(text.to_string()))
-            .child(faint(count))
+            .when(!count.is_empty(), |d| d.child(faint(count)))
     }
 
     /// A repository in the list, with the button that pins it to the top.
@@ -217,11 +217,17 @@ impl Main {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = th();
-        let open = self.store.repo_named(name).map_or(0, |r| r.open_prs);
-        let count = if open > 0 {
-            open.to_string()
-        } else {
-            String::new()
+        let (prs, issues) = self.store.open_counts(name).unwrap_or_default();
+        let count = |image: &str, total: i64| {
+            (total > 0).then(|| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(icon(image, 12., t.text_3))
+                    .child(faint(total.to_string()))
+            })
         };
         let repo = name.to_string();
         let pin = div()
@@ -252,11 +258,20 @@ impl Main {
             .filter(|r| r.repo() == name)
             .map(Run::state)
             .find(|s| *s == RunState::Failure || s.active());
-        self.side_row(id, "repo", short, count, Selection::Repo(name.into()), cx)
-            .children(trouble.map(|state| dot(run_color(state))))
-            .group("side-repo")
-            .child(pin)
-            .into_any_element()
+        self.side_row(
+            id,
+            "repo",
+            short,
+            String::new(),
+            Selection::Repo(name.into()),
+            cx,
+        )
+        .children(count("pr", prs))
+        .children(count("issue", issues))
+        .children(trouble.map(|state| dot(run_color(state))))
+        .group("side-repo")
+        .child(pin)
+        .into_any_element()
     }
 
     /// A heading of the repository list that folds what is under it. Says whether that is to be shown.

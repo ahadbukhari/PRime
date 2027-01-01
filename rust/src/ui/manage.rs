@@ -81,7 +81,11 @@ impl Main {
                 this.new_ref(repo.clone(), tags, main.clone(), window, cx)
             })
         };
-        let mut card = panel().child(heading(if tags { "Tags" } else { "Branches" }, vec![new]));
+        let can_push = self.store.can_push(repo);
+        let mut card = panel().child(heading(
+            if tags { "Tags" } else { "Branches" },
+            if can_push { vec![new] } else { vec![] },
+        ));
         card = card.children(standing(&found, &error, "There are none."));
         let items = found.map(|f| rows(&f)).unwrap_or_default();
         if items.len() == 100 {
@@ -118,7 +122,7 @@ impl Main {
                 ));
             }
             // GitHub keeps the default and protected branches; no button offers to try.
-            if !is_main && item["protected"] != true {
+            if can_push && !is_main && item["protected"] != true {
                 let (at, gone) = (repo.to_string(), name.clone());
                 let path = format!(
                     "/repos/{repo}/git/refs/{}/{}",
@@ -245,7 +249,7 @@ impl Main {
         };
         let ahead = found["ahead_by"].as_i64().unwrap_or(0);
         let behind = found["behind_by"].as_i64().unwrap_or(0);
-        if ahead > 0 {
+        if ahead > 0 && self.store.can_push(repo) {
             let (repo, base, head) = (repo.to_string(), base.clone(), head.clone());
             actions.push(self.small(
                 "compare-pr",

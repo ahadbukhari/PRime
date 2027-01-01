@@ -6,6 +6,7 @@ use crate::app::state::{OpenList, Route, Selection};
 use crate::app::Main;
 use crate::model::*;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -213,7 +214,7 @@ impl Main {
             _ => (
                 self.store.open_list(OpenList::Issues),
                 self.refreshing,
-                None,
+                self.store.issues_error.clone(),
             ),
         };
         let more = pages.has_more;
@@ -221,6 +222,18 @@ impl Main {
             .items
             .into_iter()
             .filter(|i| i.matches(search))
+            .filter(|item| {
+                !matches!(self.location.selection, Selection::Issues)
+                    || match self.store.issue_filter {
+                        1 => self
+                            .store
+                            .viewer
+                            .as_ref()
+                            .is_some_and(|v| item.assignees.contains(&v.login)),
+                        2 => item.assignees.is_empty(),
+                        _ => true,
+                    }
+            })
             .collect();
         match self.settings.list_sort {
             1 => items.sort_by(|a, b| (&a.repo, a.number).cmp(&(&b.repo, b.number))),
@@ -298,6 +311,55 @@ impl Main {
             ago(item.updated_at)
         );
         let comments = item.comment_count;
+        let assignees = (item.kind == ItemKind::Issue).then(|| {
+            let names = &item.assignees;
+            let tip = if names.is_empty() {
+                "Unassigned".to_owned()
+            } else {
+                format!("Assigned to @{}", names.join(", @"))
+            };
+            let mut people = div()
+                .id(("assignees", id.1))
+                .flex()
+                .flex_none()
+                .items_center()
+                .aria_label(tip.clone())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+            if names.is_empty() {
+                people = people.child(
+                    div()
+                        .size(px(19.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgba(t.line_2))
+                        .child(icon("user", 12., t.text_3)),
+                );
+            }
+            let limit = if drill { 10 } else { 3 };
+            for (n, login) in names.iter().take(limit).enumerate() {
+                people = people.child(
+                    div()
+                        .flex_none()
+                        .rounded_full()
+                        .bg(rgb(t.card))
+                        .p(px(1.))
+                        .when(n > 0, |d| d.ml(px(-5.)))
+                        .child(self.avatar(login, 19., cx)),
+                );
+            }
+            if names.len() > limit {
+                people = people.child(faint(format!("+{}", names.len() - limit)));
+            }
+            people
+        });
+        let under = if !drill && !self.settings.group_by_repo && item.kind == ItemKind::Issue {
+            format!("{} · {under}", item.repo)
+        } else {
+            under
+        };
         list_row(id, item_icon(&item), &item.title, under, selected)
             .children(
                 item.labels
@@ -305,6 +367,7 @@ impl Main {
                     .take(if drill { 4 } else { 1 })
                     .map(|l| label_chip(&l.name, &l.color)),
             )
+            .children(assignees)
             .when(item.is_draft, |d| d.child(chip("Draft", None)))
             .when(comments > 0, |d| {
                 d.child(
@@ -484,6 +547,22 @@ impl Main {
                         .into_any_element(),
                     );
                     header.push(self.repo_chooser(cx).into_any_element());
+                } else {
+                    header.push(
+                        self.segments(
+                            "issue-filter",
+                            &[(0u8, "All"), (1, "Assigned to me"), (2, "Unassigned")],
+                            self.store.issue_filter,
+                            cx,
+                            |this, filter, _, cx| {
+                                this.store.issue_filter = filter;
+                                this.location.selected = None;
+                                this.location.path.clear();
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                    );
                 }
                 let (items, more, loading, error) = self.listed_items(&search);
                 if let Some(error) = error {
@@ -511,9 +590,49 @@ impl Main {
                 }
                 let mut row = 0;
                 let groups = self.gathered(items, |i| i.repo.clone());
+                let issues = matches!(selection, Selection::Issues);
+                if issues && self.settings.group_by_repo && groups.len() > 1 {
+                    let names: Vec<_> = groups.iter().map(|(repo, _)| repo.clone()).collect();
+                    let expand = names.iter().all(|repo| self.collapsed.contains(repo));
+                    head_buttons.push(
+                        self.button(
+                            "fold-issues",
+                            Btn::square(
+                                if expand { "down" } else { "up" },
+                                if expand {
+                                    "Expand all repositories"
+                                } else {
+                                    "Collapse all repositories"
+                                },
+                            ),
+                            cx,
+                            move |this, _, _| {
+                                for name in &names {
+                                    if expand {
+                                        this.collapsed.remove(name);
+                                    } else {
+                                        this.collapsed.insert(name.clone());
+                                    }
+                                }
+                            },
+                        )
+                        .into_any_element(),
+                    );
+                }
                 for (group, (repo, items)) in groups.into_iter().enumerate() {
                     if !repo.is_empty() {
-                        rows.push(self.group_heading(group, &repo, items.len(), cx));
+                        let count = if issues
+                            && search.is_empty()
+                            && self.store.issue_filter == 0
+                            && more
+                        {
+                            self.store.repo_named(&repo).map_or(items.len(), |r| {
+                                r.open_issues.max(items.len() as i64) as usize
+                            })
+                        } else {
+                            items.len()
+                        };
+                        rows.push(self.group_heading(group, &repo, count, cx));
                     }
                     if self.collapsed.contains(&repo) {
                         continue;
@@ -772,7 +891,11 @@ let batch=batch.clone();this.confirm(label,format!("Apply to all {} loaded match
         }
         card()
             .flex_none()
-            .w(px(360.))
+            .w(px(if matches!(selection, Selection::Issues) {
+                390.
+            } else {
+                360.
+            }))
             .child(
                 div()
                     .flex()
@@ -799,7 +922,11 @@ let batch=batch.clone();this.confirm(label,format!("Apply to all {} loaded match
             )
             .child(
                 div()
-                    .id("list")
+                    .id(if matches!(selection, Selection::Issues) {
+                        ("issues-list", self.store.issue_filter as usize)
+                    } else {
+                        ("list", 0)
+                    })
                     .flex()
                     .flex_col()
                     .flex_1()

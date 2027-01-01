@@ -361,10 +361,17 @@ impl Main {
             1 => repos.sort_by_key(|r| r.name().to_lowercase()),
             2 => repos.sort_by_key(|r| std::cmp::Reverse(r.stars)),
             3 => repos.sort_by_key(|r| std::cmp::Reverse(r.open_prs)),
+            4 => repos.sort_by_key(|r| std::cmp::Reverse(r.open_issues)),
             _ => {}
         }
         repos.truncate(200);
-        let sort_names = ["Recent Activity", "Name", "Stars", "Open Pull Requests"];
+        let sort_names = [
+            "Recent Activity",
+            "Name",
+            "Stars",
+            "Open Pull Requests",
+            "Open Issues",
+        ];
         let sorts = sort_names
             .into_iter()
             .enumerate()
@@ -381,7 +388,8 @@ impl Main {
                 )
             })
             .collect();
-        let chosen_sort = sort_names[usize::from(self.settings.repo_sort).min(3)];
+        let chosen_sort =
+            sort_names[usize::from(self.settings.repo_sort).min(sort_names.len() - 1)];
         let sort = self.drop_down("repo-sort", Btn::new(chosen_sort).icon("list"), sorts, cx);
         let mut choices = vec![self.menu_row(
             "owner-all",
@@ -439,15 +447,25 @@ impl Main {
             } else {
                 repo.description.clone()
             };
-            let count = |image: &str, n: i64| {
+            let mut count = |image: &'static str, n: i64, tab: RepoTab| {
                 (n > 0).then(|| {
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(icon(image, 12., t.text_3))
-                        .child(faint(n.to_string()))
+                    let repo = name.clone();
+                    self.pressable((image, index), cx, move |this, _, cx| {
+                        this.fields.filter_source = None;
+                        this.repo_lists
+                            .remove(&(repo.clone(), tab == RepoTab::Issues));
+                        this.open_repo(&repo, tab, cx);
+                    })
+                    .aria_label(format!("{n} open {}", tab.title()))
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .hover(|d| d.bg(rgba(t.raise_3)))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(icon(image, 12., t.text_3))
+                    .child(faint(n.to_string()))
                 })
             };
             list = list.child(
@@ -465,8 +483,8 @@ impl Main {
                 .when(repo.stars > 0, |d| {
                     d.child(faint(format!("★ {}", repo.stars)))
                 })
-                .children(count("pr", repo.open_prs))
-                .children(count("issue", repo.open_issues))
+                .children(count("pr", repo.open_prs, RepoTab::PullRequests))
+                .children(count("issue", repo.open_issues, RepoTab::Issues))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open_repo(&name, RepoTab::Code, cx);
                 })),

@@ -1,6 +1,7 @@
 //! GitHub's GraphQL and REST APIs. Every call blocks, so the app makes them off the main thread.
 
 mod api;
+mod cli;
 mod conversation;
 mod everyday;
 mod parse;
@@ -228,6 +229,7 @@ impl Request {
 
 #[derive(Default)]
 struct State {
+    cli: cli::Supplement,
     credential: Credential,
     tracker: Tracker,
     renewed: Option<Arc<dyn Fn(Credential) + Send + Sync>>,
@@ -424,6 +426,9 @@ impl Client {
 
     /// Sends, and turns a refusal into what GitHub says about it.
     pub(crate) fn send(&self, request: Request) -> Result<Vec<u8>> {
+        if let Some(result) = self.cli_request(&request) {
+            return result;
+        }
         let (status, _, body) = self.send_raw(request)?;
         validate(status, &body)?;
         Ok(body)
@@ -497,6 +502,9 @@ impl Client {
     }
 
     pub(crate) fn graphql_answer(&self, query: &str, variables: Value) -> Result<Value> {
+        if let Some(result) = self.cli_query(query, &variables) {
+            return result;
+        }
         self.json(
             Request::new("POST", "/graphql")
                 .body(json!({ "query": query, "variables": variables })),

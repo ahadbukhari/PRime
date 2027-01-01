@@ -36,8 +36,14 @@ cargo fmt && cargo clippy --all-targets && cargo test
 
 ## Daily work
 
+- **Issues** groups open issues across your repositories, including unassigned work and issues assigned to other people. Hover over the avatars for names or use **Assigned to me** or **Unassigned** to narrow the list. Each repository gets its own first page.
+
+- On github.com, PRimeRust can list extra repositories available through Homebrew’s GitHub CLI when both connections use the same login. The header shows the role GitHub reports. PRimeRust uses `gh api` for those repositories and checks the active account before writes. GitHub enforces repository permissions, branch rules and token scopes. The app never imports the CLI token. Enterprise connections use their own server exclusively.
+- **Activity** shows the issue or PR timeline. Related label changes by the same person within a minute share a row. Select a cross-reference to open it on GitHub.
+
 - **Overview** groups loaded open PRs by failing checks, merge conflicts or requested changes, and reviews inactive for at least three days. Each group shows up to eight items.
 - **⌘K** opens quick search. Type `>` or choose **Commands** to create a pull request or issue, refresh, open settings, save a search or check for updates.
+- **Repositories** can be sorted by **Open Issues**. Click an issue or PR count to open that list with filters cleared. Tab badges show repository-wide open totals, and the list shows how many results match the current filters.
 - **Repositories → Saved Searches** stores named GitHub issue and PR queries. Open a name for the first page of matches, or save the same name again to edit the query.
 - **Inbox** has a **…** button on each thread for local reminders and muting on GitHub. **Actions** applies read, done or snooze to all loaded matches and lets you wake individual threads. Reminders fire while the app is running or at the next connected launch.
 - Conversation comments, new issue titles and descriptions, and new PR titles and descriptions are saved on this Mac. Reopen the same item, repository or branch pair to resume. Submitted drafts are cleared. Signing out clears these drafts and reminders. A new PR uses the default repository template, falling back to the first available template.

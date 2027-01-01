@@ -163,6 +163,8 @@ fn entry(
             };
             Some(Entry::Event(Event {
                 id,
+                kind: kind.into(),
+                label: v["label"]["name"].as_str().map(|_| label(&v["label"])),
                 text: said,
                 actor: author(&v["actor"]),
                 date: date(&v["createdAt"]),

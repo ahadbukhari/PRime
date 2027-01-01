@@ -135,6 +135,7 @@ pub struct WorkItem {
     /// "owner/name". Empty for project draft issues.
     pub repo: String,
     pub author: String,
+    pub assignees: Vec<String>,
     pub state: ItemState,
     pub updated_at: Option<Date>,
     pub comment_count: i64,
@@ -163,6 +164,11 @@ impl WorkItem {
 
     pub fn matches(&self, search: &str) -> bool {
         search.is_empty()
+            || self.assignees.iter().any(|login| {
+                login
+                    .to_lowercase()
+                    .contains(&search.trim_start_matches('@').to_lowercase())
+            })
             || [&self.title, &self.reference(), &self.author]
                 .iter()
                 .any(|s| s.to_lowercase().contains(&search.to_lowercase()))
@@ -292,6 +298,9 @@ impl ItemPages {
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Repo {
+    pub via_cli: bool,
+    pub viewer_permission: Option<String>,
+    pub viewer_can_create_issues: Option<bool>,
     pub id: String,
     pub full_name: String,
     pub description: String,
@@ -310,6 +319,30 @@ pub struct Repo {
 }
 
 impl Repo {
+    pub fn can_push(&self) -> bool {
+        !self.archived
+            && match self.viewer_permission.as_deref() {
+                Some("WRITE" | "MAINTAIN" | "ADMIN") => true,
+                Some(_) => false,
+                None => !self.via_cli,
+            }
+    }
+
+    pub fn can_open_issue(&self) -> bool {
+        !self.archived && self.viewer_can_create_issues.unwrap_or(!self.via_cli)
+    }
+
+    pub fn role(&self) -> &'static str {
+        match self.viewer_permission.as_deref() {
+            Some("ADMIN") => "Admin",
+            Some("MAINTAIN") => "Maintain",
+            Some("WRITE") => "Write",
+            Some("TRIAGE") => "Triage",
+            Some("READ") => "Read",
+            _ => "Checking access…",
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.full_name.split_once('/').map_or("", |p| p.1)
     }
@@ -449,6 +482,8 @@ pub struct CommitEntry {
 #[derive(Clone, Debug)]
 pub struct Event {
     pub id: String,
+    pub kind: String,
+    pub label: Option<Label>,
     /// What happened, as the rest of a sentence that starts with the actor.
     pub text: String,
     pub actor: String,

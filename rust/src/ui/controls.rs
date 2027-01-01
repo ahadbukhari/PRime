@@ -495,6 +495,18 @@ impl Main {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self, V, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
+        self.counted_segments(name, choices, current, |_| None, cx, pick)
+    }
+
+    pub(super) fn counted_segments<V: Copy + PartialEq + 'static>(
+        &self,
+        name: &'static str,
+        choices: &[(V, &str)],
+        current: V,
+        count: impl Fn(V) -> Option<i64>,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, V, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
         let t = th();
         let parts = choices.iter().enumerate().map(|(index, &(value, text))| {
             let pick = pick.clone();
@@ -509,7 +521,16 @@ impl Main {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(if on { t.text } else { t.text_3 }))
             .when(on, |d| d.bg(rgba(t.raise_3)))
+            .flex()
+            .items_center()
+            .gap(px(5.))
             .child(text.to_string())
+            .children(count(value).map(|n| {
+                chip(n.to_string(), (n > 0 && on).then_some(t.accent_text))
+                    .px(px(5.))
+                    .py(px(0.))
+                    .rounded_full()
+            }))
         });
         div()
             .flex()

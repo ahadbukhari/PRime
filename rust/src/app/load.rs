@@ -633,11 +633,47 @@ impl Main {
 
     pub fn load_more(&mut self, list: OpenList, cx: &mut Context<Self>) {
         let pages = self.pages_wanted(list);
-        if pages >= LIST_PAGES {
+        if pages >= LIST_PAGES && !matches!(list, OpenList::Issues) {
             return;
         }
         self.store.list_pages.insert(list, pages + 1);
         self.refresh(false, cx);
+    }
+
+    fn load_open_items(&mut self, name: &str, again: bool, cx: &mut Context<Self>) {
+        let counts = self.store.open_counts(name);
+        let data = self.store.repo.entry(name.into()).or_default();
+        let current = data.items.value.as_ref().is_some_and(|(prs, issues)| {
+            counts == Some((prs.total, issues.total)) && data.items.error.is_none()
+        });
+        if self.client.is_none() || (!again && (data.items.loading || current)) {
+            return;
+        }
+        data.items.loading = true;
+        data.items_revision += 1;
+        let revision = data.items_revision;
+        let (prs, issues) = (data.pr_pages.max(1), data.issue_pages.max(1));
+        let key = name.to_string();
+        let repo = key.clone();
+        self.fetch(
+            cx,
+            move |c| c.repo_items(&repo, prs, issues),
+            move |this, result, _| this.store.finish_repo_items(&key, revision, result),
+        );
+    }
+
+    /// A write can happen from a detail view, even with a filtered repository tab underneath.
+    pub fn repo_items_changed(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.store.history.retain(|key, _| {
+            !matches!(&key.scope, Scope::Repo(repo) | Scope::RepoIssues(repo) if repo == name)
+        });
+        self.load_open_items(name, true, cx);
+        let tab = self.location.repo_tab;
+        if matches!(tab, RepoTab::Issues | RepoTab::PullRequests) {
+            if let Some(key) = self.repo_list_key(name, tab == RepoTab::Issues) {
+                self.load_history(key, true, cx);
+            }
+        }
     }
 
     pub fn load_repo_tab(&mut self, name: &str, again: bool, cx: &mut Context<Self>) {
@@ -668,6 +704,24 @@ impl Main {
                 }
             }};
         }
+        // Plain open lists already retrieve both totals. Other tabs may need a
+        // separate lookup for a repository opened by URL or search.
+        let open_list = matches!(tab, RepoTab::PullRequests | RepoTab::Issues)
+            && self.repo_list_key(&name, tab == RepoTab::Issues).is_none();
+        if !open_list && self.store.repo_named(&name).is_none() {
+            if self
+                .store
+                .repo
+                .get(&name)
+                .is_some_and(|data| data.items.value.is_some())
+            {
+                if again {
+                    self.load_open_items(&name, true, cx);
+                }
+            } else {
+                load!(counts, |c: &Client, repo: &str| c.repository_counts(repo));
+            }
+        }
         match tab {
             RepoTab::Code => {
                 let repo = self.store.repo_or_stub(&name);
@@ -685,10 +739,7 @@ impl Main {
                 if let Some(key) = self.repo_list_key(&name, tab == RepoTab::Issues) {
                     return self.load_history(key, again, cx);
                 }
-                let data = self.store.repo.entry(name.clone()).or_default();
-                let (prs, issues) = (data.pr_pages.max(1), data.issue_pages.max(1));
-                load!(items, |c: &Client, repo: &str| c
-                    .repo_items(repo, prs, issues))
+                self.load_open_items(&name, again, cx);
             }
             RepoTab::Actions => {
                 load!(workflows, |c: &Client, repo: &str| c.workflows(repo));

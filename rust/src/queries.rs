@@ -309,6 +309,7 @@ comments { totalCount }
 labels(first: 8) { nodes { name color } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"#;
 pub const ISSUE_FIELDS: &str = r#"__typename id number title url issueState: state updatedAt
+assignees(first: 10) { nodes { login avatarUrl } }
 repository { nameWithOwner }
 author { login avatarUrl }
 comments { totalCount }
@@ -321,6 +322,7 @@ comments { totalCount }
 labels(first: 8) { nodes { name color } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 ... on Issue { __typename id number title url issueState: state updatedAt
+assignees(first: 10) { nodes { login avatarUrl } }
 repository { nameWithOwner }
 author { login avatarUrl }
 comments { totalCount }
@@ -342,25 +344,27 @@ comments { totalCount }
 labels(first: 8) { nodes { name color } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 ... on Issue { __typename id number title url issueState: state updatedAt
+assignees(first: 10) { nodes { login avatarUrl } }
 repository { nameWithOwner }
 author { login avatarUrl }
 comments { totalCount }
 labels(first: 8) { nodes { name color } } } }
   }
 }"#;
-pub const REPO_FIELDS: &str = r#"id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
+pub const REPO_FIELDS: &str = r#"id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt viewerPermission viewerCanCreateIssues
 pullRequests(states: OPEN) { totalCount }
 issues(states: OPEN) { totalCount }
 primaryLanguage { name color }
 defaultBranchRef { name }"#;
 pub const REPOSITORIES: &str = r#"query($cursor: String) {
   viewer {
+    login
     repositories(first: 50, after: $cursor,
                  affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
                  ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
                  orderBy: {field: PUSHED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt
+      nodes { id nameWithOwner description url isPrivate isFork isArchived stargazerCount forkCount pushedAt viewerPermission viewerCanCreateIssues
 pullRequests(states: OPEN) { totalCount }
 issues(states: OPEN) { totalCount }
 primaryLanguage { name color }
@@ -401,6 +405,7 @@ commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 }
     issues(first: 50, after: $issues, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       totalCount pageInfo { hasNextPage endCursor } nodes { __typename id number title url issueState: state updatedAt
+assignees(first: 10) { nodes { login avatarUrl } }
 repository { nameWithOwner }
 author { login avatarUrl }
 comments { totalCount }
@@ -443,6 +448,7 @@ comments { totalCount }
 labels(first: 8) { nodes { name color } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 ... on Issue { __typename id number title url issueState: state updatedAt
+assignees(first: 10) { nodes { login avatarUrl } }
 repository { nameWithOwner }
 author { login avatarUrl }
 comments { totalCount }
